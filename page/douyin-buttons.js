@@ -642,7 +642,28 @@
                 node = node.parentElement;
             }
         }
-        return null;
+        let fallback = null;
+        for (const box of Array.from(scope.querySelectorAll(".positionBox")))
+        {
+            for (const child of Array.from(box.children))
+            {
+                if (!isRailCandidate(child, scopeRect))
+                {
+                    continue;
+                }
+                const rect = child.getBoundingClientRect();
+                if (rect.bottom <= anchorRect.top || rect.top >= anchorRect.bottom)
+                {
+                    continue;
+                }
+                if (!fallback || rect.width * rect.height <
+                    fallback.getBoundingClientRect().width * fallback.getBoundingClientRect().height)
+                {
+                    fallback = child;
+                }
+            }
+        }
+        return fallback;
     }
 
     function findActionRailNear(element)

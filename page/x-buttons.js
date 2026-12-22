@@ -22,6 +22,9 @@
     let scanTimer = null;
     let observer = null;
     let scanning = false;
+    let stopApiObserver = null;
+    const tweetRegistry = new Map();
+    const mediaRegistry = new Map();
     const modifiedPositions = new Map();
 
     function normalizeTweet(raw)
@@ -49,7 +52,57 @@
         };
     }
 
-    function looksLikeTweet(value)
+    function collectTweetMedia(tweet, depth = 0)
+    {
+        if (!tweet || depth > 3)
+        {
+            return [];
+        }
+        const media = [];
+        for (const list of [
+            tweet.extended_entities?.media,
+            tweet.extendedEntities?.media,
+            tweet.entities?.media,
+            tweet.legacy?.extended_entities?.media,
+            tweet.legacy?.entities?.media
+        ])
+        {
+            if (Array.isArray(list))
+            {
+                media.push(...list);
+            }
+        }
+        const unified = tweet.card?.binding_values?.unified_card?.string_value;
+        if (unified)
+        {
+            try
+            {
+                const parsed = JSON.parse(unified);
+                media.push(...Object.values(parsed.media_entities || {}));
+            }
+            catch (error)
+            {
+                // 忽略不可解析的卡片
+            }
+        }
+        if (tweet.quoted_status)
+        {
+            media.push(...collectTweetMedia(normalizeTweet(tweet.quoted_status), depth + 1));
+        }
+        if (tweet.retweeted_status)
+        {
+            media.push(...collectTweetMedia(normalizeTweet(tweet.retweeted_status), depth + 1));
+        }
+        return media;
+    }
+
+    function hasTweetMedia(tweet)
+    {
+        return collectTweetMedia(tweet).some((media) =>
+            media && (media.type === "photo" || media.type === "video" || media.type === "animated_gif"));
+    }
+
+    function looksLikeTweet(value, requireMedia = false)
     {
         if (!value || typeof value !== "object")
         {
@@ -60,10 +113,116 @@
         {
             return false;
         }
-        const hasText = typeof tweet.full_text === "string" || typeof tweet.text === "string";
-        const hasMedia = Boolean(tweet.extended_entities?.media || tweet.entities?.media ||
-            tweet.legacy?.extended_entities?.media || tweet.legacy?.entities?.media);
-        return hasText && (hasMedia || Boolean(tweet.legacy) || Boolean(tweet.retweeted_status));
+        const hasText = typeof tweet.full_text === "string" || typeof tweet.text === "string" ||
+            typeof tweet.legacy?.full_text === "string";
+        if (requireMedia)
+        {
+            return hasTweetMedia(tweet);
+        }
+        return hasText && (hasTweetMedia(tweet) || Boolean(tweet.legacy) || Boolean(tweet.retweeted_status));
+    }
+
+    function tweetId(tweet)
+    {
+        return String(tweet?.id_str || tweet?.rest_id || "");
+    }
+
+    function comparableMediaUrl(url)
+    {
+        const normalized = typeof url === "string" ? url.replace(/^\/\//, "https://") : "";
+        if (!normalized)
+        {
+            return "";
+        }
+        try
+        {
+            const parsed = new URL(normalized);
+            return `${parsed.hostname.toLowerCase()}${parsed.pathname}`;
+        }
+        catch (error)
+        {
+            return normalized.split("?")[0];
+        }
+    }
+
+    function registerTweet(raw)
+    {
+        const tweet = normalizeTweet(raw);
+        const id = tweetId(tweet);
+        if (!id || !hasTweetMedia(tweet))
+        {
+            return;
+        }
+        tweetRegistry.set(id, tweet);
+        for (const media of collectTweetMedia(tweet))
+        {
+            for (const key of [media?.media_url_https, media?.mediaUrl, media?.url])
+            {
+                const comparable = comparableMediaUrl(key);
+                if (comparable)
+                {
+                    mediaRegistry.set(comparable, tweet);
+                }
+            }
+        }
+        if (tweetRegistry.size > 1000)
+        {
+            tweetRegistry.delete(tweetRegistry.keys().next().value);
+        }
+    }
+
+    function lookupRegisteredTweet(tweet)
+    {
+        return tweetRegistry.get(tweetId(tweet)) || tweet;
+    }
+
+    function ingestGraphqlJson(data)
+    {
+        try
+        {
+            const matches = core.api.collectMatchingObjects(data, (value) => looksLikeTweet(value, true), {
+                maxNodes: 12000,
+                maxDepth: 12
+            });
+            for (const match of matches)
+            {
+                registerTweet(match);
+            }
+            if (matches.length)
+            {
+                scheduleScan();
+            }
+        }
+        catch (error)
+        {
+            // 非推文 GraphQL 响应直接忽略
+        }
+    }
+
+    function findRegisteredTweetForArticle(article)
+    {
+        if (!article)
+        {
+            return null;
+        }
+        const urls = [];
+        for (const image of article.querySelectorAll("img"))
+        {
+            urls.push(image.currentSrc, image.src);
+        }
+        for (const video of article.querySelectorAll("video"))
+        {
+            urls.push(video.poster);
+        }
+        for (const url of urls)
+        {
+            const comparable = comparableMediaUrl(url);
+            if (comparable && mediaRegistry.has(comparable))
+            {
+                return mediaRegistry.get(comparable);
+            }
+        }
+        return null;
     }
 
     function pathValue(root, path)
@@ -88,9 +247,9 @@
             if (entry.key.startsWith("__reactProps$"))
             {
                 const exact = normalizeTweet(pathValue(entry.value, exactPath));
-                if (looksLikeTweet(exact))
+                if (looksLikeTweet(exact, true))
                 {
-                    return exact;
+                    return lookupRegisteredTweet(exact);
                 }
             }
         }
@@ -98,7 +257,7 @@
         {
             if (entry.key.startsWith("__reactProps$"))
             {
-                const found = core.api.walkObject(entry.value, (value) => looksLikeTweet(value) ? normalizeTweet(value) : null, {
+                const found = core.api.walkObject(entry.value, (value) => looksLikeTweet(value, true) ? lookupRegisteredTweet(normalizeTweet(value)) : null, {
                     maxNodes: 5000,
                     maxDepth: 14
                 });
@@ -124,11 +283,11 @@
                         continue;
                     }
                     const exact = normalizeTweet(pathValue(props, exactPath));
-                    if (looksLikeTweet(exact))
+                    if (looksLikeTweet(exact, true))
                     {
-                        return exact;
+                        return lookupRegisteredTweet(exact);
                     }
-                    const found = core.api.walkObject(props, (value) => looksLikeTweet(value) ? normalizeTweet(value) : null, {
+                    const found = core.api.walkObject(props, (value) => looksLikeTweet(value, true) ? lookupRegisteredTweet(normalizeTweet(value)) : null, {
                         maxNodes: 1600,
                         maxDepth: 10
                     });
@@ -208,6 +367,28 @@
                 format: core.api.urlExtension(images[0]) || "jpg",
                 filename: `${base}_Images`
             });
+        }
+        for (const video of Array.from(article.querySelectorAll("video")).slice(0, 4))
+        {
+            const poster = normalizeMediaUrl(video.poster || video.getAttribute("poster") || "");
+            if (poster && !images.includes(poster))
+            {
+                images.push(poster);
+                if (result.length === 1 && result[0].type === "image")
+                {
+                    result[0].urls = [...images];
+                }
+                else
+                {
+                    result.push({
+                        type: "image",
+                        urls: [poster],
+                        multi: false,
+                        format: core.api.urlExtension(poster) || "jpg",
+                        filename: `${base}_Preview`
+                    });
+                }
+            }
         }
         for (const video of Array.from(article.querySelectorAll("video")).slice(0, 4))
         {
@@ -377,7 +558,7 @@
                         continue;
                     }
                     videoSeen = true;
-                    const variants = (media.video_info?.variants || [])
+                    const variants = (media.video_info?.variants || media.videoInfo?.variants || [])
                         .filter((variant) => variant.content_type === "video/mp4" && variant.url)
                         .sort((a, b) => (Number(b.bitrate) || 0) - (Number(a.bitrate) || 0));
                     for (const variant of variants)
@@ -392,7 +573,8 @@
                         continue;
                     }
                     videoSeen = true;
-                    const variant = (media.video_info?.variants || []).find((entry) => entry.content_type === "video/mp4" && entry.url);
+                    const variant = (media.video_info?.variants || media.videoInfo?.variants || [])
+                        .find((entry) => entry.content_type === "video/mp4" && entry.url);
                     if (variant)
                     {
                         addVideoVariant(variant, media, true);
@@ -569,10 +751,11 @@
                 {
                     return;
                 }
-                const tweet = findTweet(article, TIMELINE_PATH);
-                const tweetId = tweet?.id_str || tweet?.rest_id || "";
-                const id = `x-inline-${tweetId || `dom-${index}`}`;
-                const media = tweet ? extractXMedia(tweet) : extractXDomMedia(article);
+                const tweet = findTweet(article, TIMELINE_PATH) || findRegisteredTweetForArticle(article);
+                const resolvedTweetId = tweetId(tweet);
+                const id = `x-inline-${resolvedTweetId || `dom-${index}`}`;
+                const extractedMedia = tweet ? extractXMedia(tweet) : [];
+                const media = extractedMedia.length ? extractedMedia : extractXDomMedia(article);
                 if (!media.length)
                 {
                     return;
@@ -583,8 +766,11 @@
                     container: actionBar,
                     getItems: () =>
                     {
-                        const latestTweet = findTweet(article, TIMELINE_PATH);
-                        return latestTweet ? extractXMedia(latestTweet) : extractXDomMedia(article);
+                        const latestTweet = findTweet(article, TIMELINE_PATH) ||
+                            findRegisteredTweetForArticle(article) ||
+                            tweet;
+                        const latestMedia = latestTweet ? extractXMedia(latestTweet) : [];
+                        return latestMedia.length ? latestMedia : extractXDomMedia(article);
                     },
                     style:
                     {
@@ -610,7 +796,7 @@
 
     core.register({
         platform: PLATFORM,
-        start()
+        start(api, addCleanup)
         {
             scan();
             scanTimer = setInterval(scan, 2500);
@@ -619,6 +805,15 @@
                 childList: true,
                 subtree: true
             });
+            stopApiObserver = core.api.observeJson({
+                shouldObserve: (url) => /\/i\/api\/graphql\/|\/graphql\/|\/i\/api\//i.test(String(url || "")),
+                onJson: ingestGraphqlJson
+            });
+            addCleanup(() =>
+            {
+                stopApiObserver?.();
+                stopApiObserver = null;
+            });
         },
         stop()
         {
@@ -626,6 +821,8 @@
             scanTimer = null;
             observer?.disconnect();
             observer = null;
+            stopApiObserver?.();
+            stopApiObserver = null;
             for (const [element, originalPosition] of modifiedPositions)
             {
                 try
@@ -638,6 +835,8 @@
                 }
             }
             modifiedPositions.clear();
+            tweetRegistry.clear();
+            mediaRegistry.clear();
             core.api.clearButtons();
         }
     });

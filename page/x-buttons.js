@@ -96,16 +96,149 @@
         }
         for (const entry of entries)
         {
-            const found = core.api.walkObject(entry.value, (value) => looksLikeTweet(value) ? normalizeTweet(value) : null, {
-                maxNodes: 5000,
-                maxDepth: 14
-            });
-            if (found)
+            if (entry.key.startsWith("__reactProps$"))
             {
-                return found;
+                const found = core.api.walkObject(entry.value, (value) => looksLikeTweet(value) ? normalizeTweet(value) : null, {
+                    maxNodes: 5000,
+                    maxDepth: 14
+                });
+                if (found)
+                {
+                    return found;
+                }
+            }
+        }
+        for (const entry of entries)
+        {
+            if (!entry.key.startsWith("__reactFiber$"))
+            {
+                continue;
+            }
+            let fiber = entry.value;
+            for (let depth = 0; depth < 30 && fiber; depth += 1)
+            {
+                for (const props of [fiber.memoizedProps, fiber.pendingProps])
+                {
+                    if (!props || typeof props !== "object")
+                    {
+                        continue;
+                    }
+                    const exact = normalizeTweet(pathValue(props, exactPath));
+                    if (looksLikeTweet(exact))
+                    {
+                        return exact;
+                    }
+                    const found = core.api.walkObject(props, (value) => looksLikeTweet(value) ? normalizeTweet(value) : null, {
+                        maxNodes: 1600,
+                        maxDepth: 10
+                    });
+                    if (found)
+                    {
+                        return found;
+                    }
+                }
+                fiber = fiber.return;
             }
         }
         return null;
+    }
+
+    function normalizeMediaUrl(url)
+    {
+        if (typeof url !== "string" || !/^https?:|^\/\//i.test(url))
+        {
+            return "";
+        }
+        return url.replace(/^\/\//, "https://");
+    }
+
+    function upgradeTwitterImageUrl(url)
+    {
+        const normalized = normalizeMediaUrl(url);
+        if (!normalized || !/pbs\.twimg\.com\/media\//i.test(normalized))
+        {
+            return normalized;
+        }
+        try
+        {
+            const parsed = new URL(normalized);
+            parsed.searchParams.set("name", "orig");
+            return parsed.toString();
+        }
+        catch (error)
+        {
+            return normalized;
+        }
+    }
+
+    /**
+     * X React 数据不可用时, 从当前帖子 DOM 中的图片和视频元素生成下载选项
+     *
+     * @param {HTMLElement} article 帖子容器
+     * @returns {object[]} 媒体列表
+     */
+    function extractXDomMedia(article)
+    {
+        if (!article)
+        {
+            return [];
+        }
+        const base = core.api.sanitizeFilename(`${document.title || "X"}-${article.querySelector('[data-testid="User-Name"]')?.textContent?.trim() || "media"}`, "x-media", 82);
+        const result = [];
+        const images = [];
+        const imageSelector = [
+            'img[src*="pbs.twimg.com/media/"]',
+            'img[src*="pbs.twimg.com/ext_tw_video_thumb/"]',
+            'img[src*="pbs.twimg.com/tweet_video_thumb/"]'
+        ].join(", ");
+        for (const image of Array.from(article.querySelectorAll(imageSelector)).slice(0, 12))
+        {
+            const url = upgradeTwitterImageUrl(image.currentSrc || image.src);
+            if (url && !images.includes(url))
+            {
+                images.push(url);
+            }
+        }
+        if (images.length)
+        {
+            result.push({
+                type: "image",
+                urls: images,
+                multi: true,
+                format: core.api.urlExtension(images[0]) || "jpg",
+                filename: `${base}_Images`
+            });
+        }
+        for (const video of Array.from(article.querySelectorAll("video")).slice(0, 4))
+        {
+            const candidates = [video.currentSrc, video.src, ...Array.from(video.querySelectorAll("source")).map((source) => source.src)]
+                .map(normalizeMediaUrl)
+                .filter((url) => url && !url.startsWith("blob:"));
+            if (!candidates.length)
+            {
+                continue;
+            }
+            result.push({
+                type: "video",
+                urls: Array.from(new Set(candidates)),
+                format: core.api.urlExtension(candidates[0]) || "mp4",
+                filename: base,
+                hasSound: true
+            });
+            break;
+        }
+        return core.api.normalizeItems(result);
+    }
+
+    function findActionBar(article)
+    {
+        const group = article.querySelector('[role="group"]');
+        if (group)
+        {
+            return group;
+        }
+        const reply = article.querySelector('[aria-label*="回复"], [aria-label*="Reply"], [data-testid="reply"]');
+        return reply?.parentElement || null;
     }
 
     function resolutionLabel(value)
@@ -163,7 +296,10 @@
         {
             return [];
         }
-        const authorName = tweet.user?.name || tweet.core?.user_results?.result?.legacy?.name || "X";
+        const authorName = tweet.user?.name ||
+            tweet.core?.user_results?.result?.core?.name ||
+            tweet.core?.user_results?.result?.legacy?.name ||
+            "X";
         const text = tweet.full_text || tweet.text || tweet.legacy?.full_text || tweet.legacy?.text || id;
         const base = core.api.sanitizeFilename(`${authorName}-${core.api.truncateText(text, 20)}`, `x-${id}`, 92);
         const videos = new Map();
@@ -422,24 +558,21 @@
                 });
             });
 
-            document.querySelectorAll('article[data-testid="tweet"], article').forEach((article, index) =>
+            document.querySelectorAll('article[data-testid="tweet"], [data-testid="tweet"], article').forEach((article, index) =>
             {
                 if (article.querySelector("[data-aix-clone-embed]"))
                 {
                     return;
                 }
-                const actionBar = article.querySelector('[role="group"]');
+                const actionBar = findActionBar(article);
                 if (!actionBar)
                 {
                     return;
                 }
                 const tweet = findTweet(article, TIMELINE_PATH);
-                if (!tweet?.id_str)
-                {
-                    return;
-                }
-                const id = `x-inline-${tweet.id_str || index}`;
-                const media = extractXMedia(tweet);
+                const tweetId = tweet?.id_str || tweet?.rest_id || "";
+                const id = `x-inline-${tweetId || `dom-${index}`}`;
+                const media = tweet ? extractXMedia(tweet) : extractXDomMedia(article);
                 if (!media.length)
                 {
                     return;
@@ -448,7 +581,11 @@
                     id,
                     type: "inline",
                     container: actionBar,
-                    getItems: () => extractXMedia(findTweet(article, TIMELINE_PATH) || tweet),
+                    getItems: () =>
+                    {
+                        const latestTweet = findTweet(article, TIMELINE_PATH);
+                        return latestTweet ? extractXMedia(latestTweet) : extractXDomMedia(article);
+                    },
                     style:
                     {
                         position: "relative",

@@ -998,11 +998,88 @@ chrome.notifications?.onButtonClicked.addListener((notificationId, buttonIndex) 
     chrome.notifications.clear(notificationId);
 });
 
-chrome.runtime.onInstalled.addListener(async () =>
+/**
+ * 扩展安装或更新后向已经打开的受支持页面补注入脚本
+ *
+ * @returns {Promise<void>}
+ */
+async function injectIntoExistingPlatformTabs()
+{
+    const patterns =
+    [
+        "*://*.douyin.com/*",
+        "*://*.tiktok.com/*",
+        "*://x.com/*",
+        "*://twitter.com/*"
+    ];
+    let tabs = [];
+    try
+    {
+        tabs = await chrome.tabs.query({ url: patterns });
+    }
+    catch (error)
+    {
+        return;
+    }
+    for (const tab of tabs)
+    {
+        if (!tab.id || !tab.url)
+        {
+            continue;
+        }
+        let hostname = "";
+        try
+        {
+            hostname = new URL(tab.url).hostname.toLowerCase();
+        }
+        catch (error)
+        {
+            continue;
+        }
+        const platformScripts = hostname.endsWith("douyin.com")
+            ? ["page/embedded-core.js", "page/douyin-buttons.js"]
+            : hostname.endsWith("tiktok.com")
+                ? ["page/embedded-core.js", "page/tiktok-buttons.js"]
+                : hostname === "x.com" || hostname.endsWith(".x.com") ||
+                    hostname === "twitter.com" || hostname.endsWith(".twitter.com")
+                    ? ["page/embedded-core.js", "page/x-buttons.js"]
+                    : [];
+        if (!platformScripts.length)
+        {
+            continue;
+        }
+        try
+        {
+            await chrome.scripting.executeScript({
+                target: { tabId: tab.id },
+                files: ["content/content.js"]
+            });
+            await chrome.scripting.insertCSS({
+                target: { tabId: tab.id },
+                files: ["content/content.css"]
+            });
+            await chrome.scripting.executeScript({
+                target: { tabId: tab.id },
+                files: platformScripts,
+                world: "MAIN"
+            });
+        }
+        catch (error)
+        {
+            // 标签页可能处于冻结、丢弃或受保护状态
+        }
+    }
+}
+
+chrome.runtime.onInstalled.addListener(async (details) =>
 {
     await runtimeReady;
     config = await getConfig();
     await syncContextMenu();
+    if (details?.reason === "install" || details?.reason === "update")
+    {
+        await injectIntoExistingPlatformTabs();
+    }
 });
 
 chrome.runtime.onStartup.addListener(async () =>

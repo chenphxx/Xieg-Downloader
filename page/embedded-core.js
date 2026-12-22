@@ -396,6 +396,35 @@
         };
     }
 
+    function videoResolutionHeight(item)
+    {
+        const text = String(item.resolution || "").trim().toUpperCase().replace(/×/g, "X");
+        if (!text)
+        {
+            return 0;
+        }
+        const aliases = [[/\b8K\b/, 4320], [/\b4K\b/, 2160], [/\b2K\b/, 1440]];
+        for (const [pattern, height] of aliases)
+        {
+            if (pattern.test(text))
+            {
+                return height;
+            }
+        }
+        const dimensions = text.match(/(\d{3,4})\s*[X*]\s*(\d{3,4})/);
+        if (dimensions)
+        {
+            return Math.min(Number(dimensions[1]), Number(dimensions[2]));
+        }
+        const progressive = text.match(/(\d{3,4})\s*P\b/);
+        if (progressive)
+        {
+            return Number(progressive[1]);
+        }
+        const numeric = text.match(/\d{3,4}/);
+        return numeric ? Number(numeric[0]) : 0;
+    }
+
     function normalizeItems(rawItems)
     {
         const list = Array.isArray(rawItems) ? rawItems : [];
@@ -416,7 +445,33 @@
             }
         }
         const order = { video: 0, audio: 1, music: 1, cover: 2, image: 3, multi: 4, file: 5 };
-        result.sort((a, b) => (order[a.type] ?? 9) - (order[b.type] ?? 9));
+        result.sort((a, b) =>
+        {
+            const typeOrder = (order[a.type] ?? 9) - (order[b.type] ?? 9);
+            if (typeOrder !== 0)
+            {
+                return typeOrder;
+            }
+            if (a.type === "video")
+            {
+                const resolutionOrder = videoResolutionHeight(b) - videoResolutionHeight(a);
+                if (resolutionOrder !== 0)
+                {
+                    return resolutionOrder;
+                }
+                const sizeOrder = (Number(b.size) || 0) - (Number(a.size) || 0);
+                if (sizeOrder !== 0)
+                {
+                    return sizeOrder;
+                }
+                return (Number(b.bitrate) || 0) - (Number(a.bitrate) || 0);
+            }
+            if (a.type === "audio" || a.type === "music")
+            {
+                return (Number(b.size) || 0) - (Number(a.size) || 0);
+            }
+            return 0;
+        });
         return result;
     }
 

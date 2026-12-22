@@ -759,7 +759,7 @@
             ensurePositioned(actionRail, true);
             style = {
                 position: "absolute",
-                top: "-58px",
+                top: "-84px",
                 left: "50%",
                 right: "auto",
                 transform: "translateX(-50%)",

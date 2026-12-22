@@ -137,12 +137,111 @@
         try
         {
             const parsed = new URL(normalized);
-            return `${parsed.hostname.toLowerCase()}${parsed.pathname}`;
+            const hostname = parsed.hostname.toLowerCase();
+            let pathname = parsed.pathname;
+            if (hostname === "pbs.twimg.com" &&
+                /\/(?:media|amplify_video_thumb|ext_tw_video_thumb|tweet_video_thumb)\//i.test(pathname))
+            {
+                // X 页面使用 Imgix 的无扩展名 URL, GraphQL 中同一张图通常带 .jpg 后缀
+                pathname = pathname.replace(/\.(?:gif|jpe?g|png|webp)$/i, "");
+            }
+            return `${hostname}${pathname}`;
         }
         catch (error)
         {
             return normalized.split("?")[0];
         }
+    }
+
+    function stableHash(value)
+    {
+        let hash = 2166136261;
+        for (let index = 0; index < value.length; index += 1)
+        {
+            hash ^= value.charCodeAt(index);
+            hash = Math.imul(hash, 16777619);
+        }
+        return (hash >>> 0).toString(36);
+    }
+
+    function isVideoVariant(value)
+    {
+        return Boolean(value && typeof value === "object" &&
+            value.url && /^https?:|^\/\//i.test(String(value.url)) &&
+            (/mp4/i.test(String(value.content_type || value.contentType || value.container || value.format || "")) ||
+                /\.mp4(?:\?|$)/i.test(String(value.url))));
+    }
+
+    function mediaUrl(media)
+    {
+        return media?.media_url_https || media?.mediaUrl || media?.media_url || "";
+    }
+
+    function mediaVariants(media)
+    {
+        const variants = media?.video_info?.variants || media?.videoInfo?.variants || media?.variants;
+        return Array.isArray(variants) ? variants : [];
+    }
+
+    function isMediaDescriptor(value)
+    {
+        if (!value || typeof value !== "object" || !["video", "animated_gif", "photo"].includes(value.type))
+        {
+            return false;
+        }
+        if (value.media_url_https || value.mediaUrl || value.media_url)
+        {
+            return true;
+        }
+        return mediaVariants(value).some(isVideoVariant);
+    }
+
+    function syntheticTweetFromMedia(media)
+    {
+        const firstVariant = mediaVariants(media).find(isVideoVariant);
+        const identity = media.media_key || media.mediaKey || media.id_str ||
+            comparableMediaUrl(mediaUrl(media) || firstVariant?.url || JSON.stringify(media.id || "media"));
+        const id = String(identity || stableHash(JSON.stringify(media)));
+        return {
+            id_str: id,
+            full_text: "X media",
+            user: { name: "X" },
+            extended_entities: { media: [media] }
+        };
+    }
+
+    function registerMediaKeys(media, tweet)
+    {
+        const keys = [
+            mediaUrl(media),
+            media?.url,
+            ...mediaVariants(media).filter(isVideoVariant).map((variant) => variant.url)
+        ];
+        for (const key of keys)
+        {
+            const comparable = comparableMediaUrl(key);
+            if (comparable)
+            {
+                mediaRegistry.set(comparable, tweet);
+            }
+        }
+    }
+
+    function registerMediaDescriptor(media)
+    {
+        if (!isMediaDescriptor(media))
+        {
+            return null;
+        }
+        const tweet = syntheticTweetFromMedia(media);
+        const registered = lookupRegisteredTweet(tweet);
+        if (registered !== tweet)
+        {
+            return registered;
+        }
+        tweetRegistry.set(tweetId(tweet), tweet);
+        registerMediaKeys(media, tweet);
+        return tweet;
     }
 
     function registerTweet(raw)
@@ -156,14 +255,7 @@
         tweetRegistry.set(id, tweet);
         for (const media of collectTweetMedia(tweet))
         {
-            for (const key of [media?.media_url_https, media?.mediaUrl, media?.url])
-            {
-                const comparable = comparableMediaUrl(key);
-                if (comparable)
-                {
-                    mediaRegistry.set(comparable, tweet);
-                }
-            }
+            registerMediaKeys(media, tweet);
         }
         if (tweetRegistry.size > 1000)
         {
@@ -173,7 +265,27 @@
 
     function lookupRegisteredTweet(tweet)
     {
-        return tweetRegistry.get(tweetId(tweet)) || tweet;
+        const byId = tweetRegistry.get(tweetId(tweet));
+        if (byId)
+        {
+            return byId;
+        }
+        for (const media of collectTweetMedia(normalizeTweet(tweet)))
+        {
+            for (const key of [
+                mediaUrl(media),
+                media?.url,
+                ...mediaVariants(media).filter(isVideoVariant).map((variant) => variant.url)
+            ])
+            {
+                const registered = mediaRegistry.get(comparableMediaUrl(key));
+                if (registered)
+                {
+                    return registered;
+                }
+            }
+        }
+        return tweet;
     }
 
     function ingestGraphqlJson(data)
@@ -181,14 +293,22 @@
         try
         {
             const matches = core.api.collectMatchingObjects(data, (value) => looksLikeTweet(value, true), {
-                maxNodes: 12000,
-                maxDepth: 12
+                maxNodes: 24000,
+                maxDepth: 15
             });
             for (const match of matches)
             {
                 registerTweet(match);
             }
-            if (matches.length)
+            const descriptors = core.api.collectMatchingObjects(data, isMediaDescriptor, {
+                maxNodes: 30000,
+                maxDepth: 16
+            });
+            for (const descriptor of descriptors)
+            {
+                registerMediaDescriptor(descriptor);
+            }
+            if (matches.length || descriptors.length)
             {
                 scheduleScan();
             }
@@ -214,6 +334,21 @@
         {
             urls.push(video.poster);
         }
+        for (const element of article.querySelectorAll('[style*="background"], [data-testid="videoPlayer"], [data-testid="videoComponent"]'))
+        {
+            try
+            {
+                const background = getComputedStyle(element).backgroundImage || "";
+                for (const match of background.matchAll(/url\(["']?([^"')]+)["']?\)/g))
+                {
+                    urls.push(match[1]);
+                }
+            }
+            catch (error)
+            {
+                // 忽略不可读取样式的节点
+            }
+        }
         for (const url of urls)
         {
             const comparable = comparableMediaUrl(url);
@@ -237,6 +372,127 @@
             current = current[key];
         }
         return current;
+    }
+
+    function genericTweetFromProps(props)
+    {
+        if (!props || typeof props !== "object")
+        {
+            return null;
+        }
+        const descriptor = core.api.walkObject(props, (value) => isMediaDescriptor(value) ? value : null, {
+            maxNodes: 1800,
+            maxDepth: 11
+        });
+        if (descriptor)
+        {
+            return lookupRegisteredTweet(syntheticTweetFromMedia(descriptor));
+        }
+        const variant = core.api.walkObject(props, (value) => isVideoVariant(value) ? value : null, {
+            maxNodes: 1800,
+            maxDepth: 12
+        });
+        if (variant)
+        {
+            return lookupRegisteredTweet(syntheticTweetFromMedia({
+                type: "video",
+                video_info: { variants: [variant] }
+            }));
+        }
+        return null;
+    }
+
+    function findGenericMediaTweet(element)
+    {
+        const candidates = [];
+        const addCandidate = (candidate) =>
+        {
+            if (candidate instanceof Element && !candidates.includes(candidate))
+            {
+                candidates.push(candidate);
+            }
+        };
+        addCandidate(element);
+        if (element instanceof Element)
+        {
+            addCandidate(element.querySelector("video"));
+            addCandidate(element.querySelector(
+                'img[src*="amplify_video_thumb"], img[src*="ext_tw_video_thumb"], ' +
+                'img[src*="tweet_video_thumb"], img[src*="pbs.twimg.com/media/"]'
+            ));
+            for (const control of Array.from(element.querySelectorAll('button, [role="button"]')).slice(0, 12))
+            {
+                addCandidate(control);
+            }
+            for (const child of Array.from(element.children).slice(0, 12))
+            {
+                addCandidate(child);
+            }
+            let discovered = 0;
+            let inspected = 0;
+            for (const descendant of element.querySelectorAll("*"))
+            {
+                if (++inspected > 160)
+                {
+                    break;
+                }
+                if (!candidates.includes(descendant) && core.api.findReactEntries(descendant).length)
+                {
+                    addCandidate(descendant);
+                    discovered += 1;
+                    if (discovered >= 8)
+                    {
+                        break;
+                    }
+                }
+            }
+        }
+
+        const entries = [];
+        for (const candidate of candidates)
+        {
+            for (const entry of core.api.findReactEntries(candidate))
+            {
+                entries.push(entry);
+            }
+        }
+        for (const entry of entries)
+        {
+            if (entry.key.startsWith("__reactProps$"))
+            {
+                const found = genericTweetFromProps(entry.value);
+                if (found)
+                {
+                    return found;
+                }
+            }
+        }
+        const visitedFibers = new WeakSet();
+        for (const entry of entries)
+        {
+            if (!entry.key.startsWith("__reactFiber$"))
+            {
+                continue;
+            }
+            let fiber = entry.value;
+            for (let depth = 0; depth < 24 && fiber; depth += 1)
+            {
+                if (!visitedFibers.has(fiber))
+                {
+                    visitedFibers.add(fiber);
+                    for (const props of [fiber.memoizedProps, fiber.pendingProps])
+                    {
+                        const found = genericTweetFromProps(props);
+                        if (found)
+                        {
+                            return found;
+                        }
+                    }
+                }
+                fiber = fiber.return;
+            }
+        }
+        return null;
     }
 
     function findTweet(element, exactPath)
@@ -299,7 +555,7 @@
                 fiber = fiber.return;
             }
         }
-        return null;
+        return findGenericMediaTweet(element);
     }
 
     function normalizeMediaUrl(url)
@@ -358,6 +614,29 @@
                 images.push(url);
             }
         }
+        const backgroundCandidates = article.querySelectorAll(
+            '[style*="background-image"], [data-testid="videoPlayer"] [style], [data-testid="videoComponent"] [style]'
+        );
+        for (const element of Array.from(backgroundCandidates).slice(0, 30))
+        {
+            try
+            {
+                const background = getComputedStyle(element).backgroundImage || "";
+                for (const match of background.matchAll(/url\(["']?([^"')]+)["']?\)/g))
+                {
+                    const url = normalizeMediaUrl(match[1]);
+                    if (/pbs\.twimg\.com\/(?:media|ext_tw_video_thumb|tweet_video_thumb|amplify_video_thumb)\//i.test(url) &&
+                        !images.includes(url))
+                    {
+                        images.push(url);
+                    }
+                }
+            }
+            catch (error)
+            {
+                // 忽略不可读取样式的节点
+            }
+        }
         if (images.length)
         {
             result.push({
@@ -413,13 +692,75 @@
 
     function findActionBar(article)
     {
-        const group = article.querySelector('[role="group"]');
-        if (group)
+        if (!article)
         {
-            return group;
+            return null;
         }
-        const reply = article.querySelector('[aria-label*="回复"], [aria-label*="Reply"], [data-testid="reply"]');
-        return reply?.parentElement || null;
+        const groups = Array.from(article.querySelectorAll('[role="group"]'))
+            .filter((group) => group.closest("article") === article);
+        let best = null;
+        let bestScore = -Infinity;
+        for (const group of groups)
+        {
+            let score = 0;
+            const controls = Array.from(group.querySelectorAll('button, [role="button"], a[href]'));
+            for (const control of controls)
+            {
+                const label = [
+                    control.getAttribute("aria-label"),
+                    control.getAttribute("title"),
+                    control.getAttribute("data-testid"),
+                    control.textContent
+                ].filter(Boolean).join(" ").toLowerCase();
+                if (/(?:^|[\s。])(?:reply|回复)|(?:reply|回复)(?:$|[\s。])/.test(label))
+                {
+                    score += 12;
+                }
+                else if (/repost|retweet|转帖|转发/.test(label))
+                {
+                    score += 10;
+                }
+                else if (/like|点赞/.test(label))
+                {
+                    score += 12;
+                }
+                else if (/bookmark|书签/.test(label))
+                {
+                    score += 8;
+                }
+                else if (/(?:^|\s)share|分享/.test(label))
+                {
+                    score += 8;
+                }
+                else if (/play|pause|播放|暂停/.test(label))
+                {
+                    score -= 20;
+                }
+            }
+            const groupLabel = String(group.getAttribute("aria-label") || "").toLowerCase();
+            if (/回复|reply|转帖|retweet|repost|点赞|like|书签|bookmark|分享|share/.test(groupLabel))
+            {
+                score += 6;
+            }
+            const rect = group.getBoundingClientRect();
+            if (rect.width === 0 || rect.height === 0)
+            {
+                score -= 1000;
+            }
+            if (score > bestScore)
+            {
+                best = group;
+                bestScore = score;
+            }
+        }
+        if (best && bestScore > 0)
+        {
+            return best;
+        }
+        const reply = article.querySelector(
+            '[data-testid="reply"], [aria-label*="回复"], [aria-label*="Reply"]'
+        );
+        return reply?.closest('[role="group"]') || reply?.parentElement || best;
     }
 
     function resolutionLabel(value)
@@ -440,29 +781,15 @@
         {
             return String(value || "");
         }
-        const levels =
-        [
-            [120, "120p"],
-            [144, "144p"],
-            [240, "240p"],
-            [360, "360p"],
-            [480, "480p"],
-            [540, "540p"],
-            [720, "720p"],
-            [1080, "1080p"],
-            [1440, "1440p"],
-            [2160, "4K"],
-            [4320, "8K"]
-        ];
-        let label = `${height}p`;
-        for (const [minimum, name] of levels)
+        if (height >= 4320)
         {
-            if (height >= minimum)
-            {
-                label = name;
-            }
+            return "8K";
         }
-        return label;
+        if (height >= 2160)
+        {
+            return "4K";
+        }
+        return `${height}p`;
     }
 
     function extractXMedia(rawTweet)
@@ -490,11 +817,11 @@
 
         const addCover = (media) =>
         {
-            if (cover || !media?.media_url_https)
+            const url = mediaUrl(media).replace(/^\/\//, "https://");
+            if (cover || !url)
             {
                 return;
             }
-            const url = media.media_url_https.replace(/^\/\//, "https://");
             cover = {
                 type: "cover",
                 urls: [url],
@@ -532,9 +859,10 @@
 
         const addPhoto = (media) =>
         {
-            if (media?.type === "photo" && media.media_url_https)
+            const url = mediaUrl(media).replace(/^\/\//, "https://");
+            if (media?.type === "photo" && url)
             {
-                images.push(media.media_url_https.replace(/^\/\//, "https://"));
+                images.push(url);
             }
         };
 
@@ -558,8 +886,8 @@
                         continue;
                     }
                     videoSeen = true;
-                    const variants = (media.video_info?.variants || media.videoInfo?.variants || [])
-                        .filter((variant) => variant.content_type === "video/mp4" && variant.url)
+                    const variants = mediaVariants(media)
+                        .filter(isVideoVariant)
                         .sort((a, b) => (Number(b.bitrate) || 0) - (Number(a.bitrate) || 0));
                     for (const variant of variants)
                     {
@@ -573,8 +901,7 @@
                         continue;
                     }
                     videoSeen = true;
-                    const variant = (media.video_info?.variants || media.videoInfo?.variants || [])
-                        .find((entry) => entry.content_type === "video/mp4" && entry.url);
+                    const variant = mediaVariants(media).find(isVideoVariant);
                     if (variant)
                     {
                         addVideoVariant(variant, media, true);
@@ -742,16 +1069,35 @@
 
             document.querySelectorAll('article[data-testid="tweet"], [data-testid="tweet"], article').forEach((article, index) =>
             {
-                if (article.querySelector("[data-aix-clone-embed]"))
-                {
-                    return;
-                }
                 const actionBar = findActionBar(article);
                 if (!actionBar)
                 {
                     return;
                 }
-                const tweet = findTweet(article, TIMELINE_PATH) || findRegisteredTweetForArticle(article);
+                const embedded = Array.from(article.querySelectorAll("[data-aix-clone-embed]"))
+                    .filter((element) => element.closest("article") === article);
+                if (embedded.some((element) => actionBar.contains(element)))
+                {
+                    return;
+                }
+                for (const element of embedded)
+                {
+                    const ownerGroup = element.closest('[role="group"]');
+                    if (element.dataset?.aixCloneType === "inline" && ownerGroup && ownerGroup !== actionBar)
+                    {
+                        // 旧版本误把操作栏按钮挂到视频播放控件组, 清掉后重新挂到底部操作栏
+                        core.api.removeButton(element.dataset.aixCloneEmbed);
+                        if (element.isConnected)
+                        {
+                            element.remove();
+                        }
+                    }
+                }
+                if (embedded.some((element) => element.isConnected && !actionBar.contains(element)))
+                {
+                    return;
+                }
+                const tweet = findRegisteredTweetForArticle(article) || findTweet(article, TIMELINE_PATH);
                 const resolvedTweetId = tweetId(tweet);
                 const id = `x-inline-${resolvedTweetId || `dom-${index}`}`;
                 const extractedMedia = tweet ? extractXMedia(tweet) : [];
@@ -766,8 +1112,8 @@
                     container: actionBar,
                     getItems: () =>
                     {
-                        const latestTweet = findTweet(article, TIMELINE_PATH) ||
-                            findRegisteredTweetForArticle(article) ||
+                        const latestTweet = findRegisteredTweetForArticle(article) ||
+                            findTweet(article, TIMELINE_PATH) ||
                             tweet;
                         const latestMedia = latestTweet ? extractXMedia(latestTweet) : [];
                         return latestMedia.length ? latestMedia : extractXDomMedia(article);

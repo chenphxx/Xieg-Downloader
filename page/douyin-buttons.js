@@ -1,0 +1,723 @@
+/**
+ * @file 抖音页面内嵌下载按钮
+ */
+
+(() =>
+{
+    "use strict";
+
+    const core = globalThis.AixCloneEmbedded;
+    if (!core)
+    {
+        return;
+    }
+
+    const PLATFORM = "douyin";
+    const registry = new Map();
+    const modifiedPositions = new Map();
+    let observer = null;
+    let scanTimer = null;
+    let scanning = false;
+    let stopApiObserver = null;
+
+    function hashText(value)
+    {
+        let hash = 2166136261;
+        const text = String(value || "");
+        for (let index = 0; index < text.length; index += 1)
+        {
+            hash ^= text.charCodeAt(index);
+            hash = Math.imul(hash, 16777619);
+        }
+        return (hash >>> 0).toString(36);
+    }
+
+    function unwrapAweme(value)
+    {
+        if (value?.aweme_info && typeof value.aweme_info === "object")
+        {
+            return value.aweme_info;
+        }
+        if (value?.aweme_detail && typeof value.aweme_detail === "object")
+        {
+            return value.aweme_detail;
+        }
+        if (value?.itemInfo && typeof value.itemInfo === "object")
+        {
+            return value.itemInfo;
+        }
+        return value;
+    }
+
+    function awemeId(value)
+    {
+        const info = unwrapAweme(value);
+        const id = info?.awemeId ?? info?.aweme_id ?? info?.groupId ?? info?.group_id ?? info?.id;
+        return id === undefined || id === null ? "" : String(id);
+    }
+
+    function looksLikeAweme(value)
+    {
+        if (!value || typeof value !== "object")
+        {
+            return false;
+        }
+        const info = unwrapAweme(value);
+        if (!info || !awemeId(info))
+        {
+            return false;
+        }
+        const video = info.video;
+        const hasVideo = video && typeof video === "object" &&
+            Boolean(video.playAddr || video.playApi || video.bitRateList || video.bitrateInfo ||
+                video.playAddrH264 || video.playApiH264 || video.play_api || video.downloadAddr);
+        const hasImages = Array.isArray(info.images) && info.images.length > 0 ||
+            Array.isArray(info.image_post_info?.images) && info.image_post_info.images.length > 0;
+        const hasContext = Boolean(info.desc || info.title || info.authorInfo || info.author ||
+            info.music || info.statistics || info.stats || info.awemeType === 68 || info.aweme_type === 68);
+        return (hasVideo && hasContext) || (hasImages && hasContext);
+    }
+
+    function registerAweme(raw)
+    {
+        const info = looksLikeAweme(raw) ? unwrapAweme(raw) : null;
+        const id = awemeId(info);
+        if (!info || !id)
+        {
+            return;
+        }
+        registry.set(id, info);
+        if (registry.size > 600)
+        {
+            registry.delete(registry.keys().next().value);
+        }
+    }
+
+    function ingestJson(data)
+    {
+        try
+        {
+            const matches = core.api.collectMatchingObjects(data, looksLikeAweme, {
+                maxNodes: 9000,
+                maxDepth: 9
+            });
+            for (const match of matches)
+            {
+                registerAweme(match);
+            }
+            if (matches.length)
+            {
+                scheduleScan();
+            }
+        }
+        catch (error)
+        {
+            // 忽略无关接口数据
+        }
+    }
+
+    function shouldObserveApi(url)
+    {
+        if (!url || !/douyin\.com/i.test(location.hostname + url))
+        {
+            return false;
+        }
+        return /\/aweme\/v[12]\/web\//i.test(String(url)) ||
+            /\/(aweme\/post|aweme\/favorite|aweme\/detail|module\/feed)/i.test(String(url));
+    }
+
+    function findAweme(element)
+    {
+        if (!element)
+        {
+            return null;
+        }
+        const entries = core.api.findReactEntries(element);
+        for (const entry of entries)
+        {
+            const found = core.api.walkObject(entry.value, (value) =>
+            {
+                return looksLikeAweme(value) ? unwrapAweme(value) : null;
+            }, {
+                maxNodes: 5500,
+                maxDepth: 16
+            });
+            if (found)
+            {
+                return registry.get(awemeId(found)) || found;
+            }
+        }
+        return null;
+    }
+
+    function normalizeUrlList(value)
+    {
+        if (!value)
+        {
+            return [];
+        }
+        let rawList;
+        if (typeof value === "string")
+        {
+            rawList = value.split(",").map((entry) => entry.trim()).filter(Boolean);
+        }
+        else if (Array.isArray(value))
+        {
+            rawList = value;
+        }
+        else if (typeof value === "object")
+        {
+            rawList = value.urlList || value.url_list || value.UrlList || value.urls ||
+                (value.uri ? [value.uri] : []) || [];
+        }
+        else
+        {
+            rawList = [value];
+        }
+        const result = [];
+        for (const entry of rawList)
+        {
+            let url = entry;
+            if (url && typeof url === "object")
+            {
+                url = url.src || url.url || url.uri;
+            }
+            if (typeof url !== "string")
+            {
+                continue;
+            }
+            url = url.trim().replace(/^\/\//, "https://");
+            if (/^https?:/i.test(url) && !result.includes(url))
+            {
+                result.push(url);
+            }
+        }
+        return result;
+    }
+
+    function resolutionLabel(width, height)
+    {
+        const short = Math.min(Number(width) || 0, Number(height) || 0);
+        if (!short)
+        {
+            return "";
+        }
+        const levels = [[240, "240p"], [360, "360p"], [480, "480p"], [540, "540p"], [720, "720p"], [1080, "1080p"], [1440, "1440p"], [2160, "4K"]];
+        let label = `${short}p`;
+        for (const [minimum, name] of levels)
+        {
+            if (short >= minimum)
+            {
+                label = name;
+            }
+        }
+        return label;
+    }
+
+    function extractAwemeMedia(rawInfo)
+    {
+        const info = unwrapAweme(rawInfo);
+        if (!info)
+        {
+            return [];
+        }
+        const id = awemeId(info) || Date.now().toString();
+        const author = info.authorInfo || info.author || {};
+        const nickname = author.nickname || author.name || author.uniqueId || "douyin";
+        const title = info.title || info.desc || info.previewTitle || info.preview_title || "";
+        const base = core.api.sanitizeFilename(`${nickname}-${core.api.truncateText(title || id, 20)}`, `douyin-${id}`, 92);
+        const result = [];
+        const qualityMap = new Map();
+        const video = info.video || {};
+
+        const addVideo = (values) =>
+        {
+            const urls = normalizeUrlList(values.urls);
+            if (!urls.length)
+            {
+                return;
+            }
+            const width = Number(values.width) || 0;
+            const height = Number(values.height) || 0;
+            const label = resolutionLabel(width, height);
+            const size = Number(values.size) || 0;
+            const bitrate = Number(values.bitrate) || 0;
+            const key = label || `${urls[0]}`;
+            const existing = qualityMap.get(key);
+            if (existing && existing.size >= size && existing.bitrate >= bitrate)
+            {
+                return;
+            }
+            qualityMap.set(key, {
+                type: "video",
+                urls,
+                format: core.api.urlExtension(urls[0]) || "mp4",
+                filename: `${base}${label ? `_${label}` : ""}`,
+                resolution: label,
+                size,
+                bitrate,
+                hasSound: true
+            });
+        };
+
+        const bitrateList = Array.isArray(video.bitRateList) ? video.bitRateList :
+            Array.isArray(video.bitrateInfo) ? video.bitrateInfo : Array.isArray(video.bit_rate) ? video.bit_rate : [];
+        for (const entry of bitrateList)
+        {
+            const playValue = entry.playApi || entry.playAddr || entry.PlayAddr || entry.play_addr || entry.url || entry.UrlList;
+            const address = playValue && typeof playValue === "object" ? playValue : {};
+            addVideo({
+                urls: normalizeUrlList(playValue),
+                width: entry.width || entry.Width || address.width || address.Width,
+                height: entry.height || entry.Height || address.height || address.Height,
+                size: entry.dataSize || entry.DataSize || entry.size || address.DataSize,
+                bitrate: entry.bitRate || entry.bitrate || entry.Bitrate
+            });
+        }
+        if (!qualityMap.size)
+        {
+            const fallbackUrls = normalizeUrlList(
+                video.playAddr || video.playAddrH264 || video.playApi || video.playApiH264 || video.play_api ||
+                video.downloadAddr || video.download_addr || video.url
+            );
+            addVideo({
+                urls: fallbackUrls,
+                width: video.width,
+                height: video.height,
+                size: video.dataSize || video.size
+            });
+        }
+        for (const entry of qualityMap.values())
+        {
+            result.push(entry);
+        }
+        result.sort((a, b) =>
+        {
+            const numeric = (value) => Number(String(value).match(/(\d+)/)?.[1]) || 0;
+            return numeric(b.resolution) - numeric(a.resolution);
+        });
+
+        const coverValue = video.cover || video.originCover || video.origin_cover ||
+            video.coverUrlList || video.originCoverUrlList || video.coverUrl;
+        const coverUrls = normalizeUrlList(coverValue);
+        if (coverUrls.length)
+        {
+            result.push({
+                type: "cover",
+                urls: [coverUrls[0]],
+                format: core.api.urlExtension(coverUrls[0]) || "jpg",
+                filename: `${base}_Cover`
+            });
+        }
+
+        const musicValue = info.music?.playUrl || info.music?.play_url || info.music?.url ||
+            info.music?.playUrl?.uri || info.music?.playUrl?.urlList;
+        const musicUrls = normalizeUrlList(musicValue);
+        if (musicUrls.length)
+        {
+            result.push({
+                type: "music",
+                urls: [musicUrls[0]],
+                format: core.api.urlExtension(musicUrls[0]) || "mp3",
+                filename: `${base}_Music`
+            });
+        }
+
+        const imageEntries = Array.isArray(info.images) && info.images.length
+            ? info.images
+            : Array.isArray(info.image_post_info?.images) ? info.image_post_info.images : [];
+        const imageUrls = [];
+        for (const image of imageEntries)
+        {
+            if (typeof image === "string")
+            {
+                const urls = normalizeUrlList(image);
+                if (urls.length && !imageUrls.includes(urls[0]))
+                {
+                    imageUrls.push(urls[0]);
+                }
+                continue;
+            }
+            const urls = normalizeUrlList(
+                image.urlList || image.url_list || image.imageURL?.urlList || image.image_url?.url_list ||
+                image.originUrl || image.origin_url || image.url
+            );
+            if (!urls.length)
+            {
+                continue;
+            }
+            const preferred = urls.find((url) => /\.(jpe?g|png|webp)(\?|$)/i.test(url)) || urls[0];
+            if (!imageUrls.includes(preferred))
+            {
+                imageUrls.push(preferred);
+            }
+        }
+        if (imageUrls.length)
+        {
+            result.push({
+                type: "image",
+                urls: imageUrls,
+                multi: true,
+                format: core.api.urlExtension(imageUrls[0]) || "jpg",
+                filename: `${base}_Images`
+            });
+        }
+        return core.api.normalizeItems(result);
+    }
+
+    function extractDomMedia(container)
+    {
+        const result = [];
+        if (!container)
+        {
+            return result;
+        }
+        const title = core.api.sanitizeFilename(document.title || "douyin", "douyin", 70);
+        for (const video of Array.from(container.querySelectorAll("video")).slice(0, 5))
+        {
+            const urls = normalizeUrlList([video.currentSrc, video.src, ...Array.from(video.querySelectorAll("source")).map((source) => source.src)])
+                .filter((url) => !url.startsWith("blob:"));
+            if (urls.length)
+            {
+                const label = resolutionLabel(video.videoWidth || video.clientWidth, video.videoHeight || video.clientHeight);
+                result.push({
+                    type: "video",
+                    urls,
+                    format: core.api.urlExtension(urls[0]) || "mp4",
+                    filename: `${title}${label ? `_${label}` : ""}`,
+                    resolution: label,
+                    hasSound: true
+                });
+                if (video.poster && /^https?:/i.test(video.poster))
+                {
+                    result.push({
+                        type: "cover",
+                        urls: [video.poster],
+                        format: core.api.urlExtension(video.poster) || "jpg",
+                        filename: `${title}_Cover`
+                    });
+                }
+                break;
+            }
+        }
+        if (!result.some((item) => item.type === "video"))
+        {
+            const images = [];
+            for (const image of Array.from(container.querySelectorAll("img")).slice(0, 30))
+            {
+                const src = image.currentSrc || image.src;
+                if (src && /^https?:/i.test(src) && (image.naturalWidth >= 260 || image.naturalHeight >= 260) &&
+                    !/avatar|icon/i.test(`${image.className} ${image.alt}`) && !images.includes(src))
+                {
+                    images.push(src);
+                }
+            }
+            if (images.length)
+            {
+                result.push({
+                    type: "image",
+                    urls: images.slice(0, 12),
+                    multi: true,
+                    format: core.api.urlExtension(images[0]) || "jpg",
+                    filename: `${title}_Images`
+                });
+            }
+        }
+        return core.api.normalizeItems(result);
+    }
+
+    function registryMatchesElement(element)
+    {
+        if (!element)
+        {
+            return null;
+        }
+        const sources = [];
+        const video = element.querySelector("video");
+        if (video)
+        {
+            sources.push(video.currentSrc, video.src, video.poster);
+            video.querySelectorAll("source").forEach((source) => sources.push(source.src));
+        }
+        element.querySelectorAll("img").forEach((image) =>
+        {
+            if (image.currentSrc || image.src)
+            {
+                sources.push(image.currentSrc || image.src);
+            }
+        });
+        const cleanSources = sources.filter((url) => url && /^https?:/i.test(url));
+        if (!cleanSources.length)
+        {
+            return null;
+        }
+        const comparable = (url) =>
+        {
+            try
+            {
+                const parsed = new URL(url);
+                return `${parsed.origin}${parsed.pathname}`;
+            }
+            catch (error)
+            {
+                return String(url).split("?")[0];
+            }
+        };
+        const sourceKeys = new Set(cleanSources.map(comparable));
+        for (const info of registry.values())
+        {
+            const media = extractAwemeMedia(info);
+            for (const item of media)
+            {
+                if (item.urls.some((url) =>
+                {
+                    const key = comparable(url);
+                    return sourceKeys.has(key) ||
+                        cleanSources.some((source) => source === url || source.startsWith(url) || url.startsWith(source));
+                }))
+                {
+                    return info;
+                }
+            }
+        }
+        return null;
+    }
+
+    function ensurePositioned(element, overflowVisible = false)
+    {
+        if (!element || !(element instanceof HTMLElement))
+        {
+            return;
+        }
+        const style = getComputedStyle(element);
+        if (style.position === "static" || overflowVisible && style.overflow === "hidden")
+        {
+            if (!modifiedPositions.has(element))
+            {
+                modifiedPositions.set(element, {
+                    position: element.style.position,
+                    overflow: element.style.overflow
+                });
+                element.dataset.aixClonePositionAdjusted = "1";
+            }
+            if (style.position === "static")
+            {
+                element.style.position = "relative";
+            }
+            if (overflowVisible && style.overflow === "hidden")
+            {
+                element.style.overflow = "visible";
+            }
+        }
+    }
+
+    function extractForContainer(container)
+    {
+        const info = findAweme(container) || registryMatchesElement(container);
+        return {
+            info,
+            media: info ? extractAwemeMedia(info) : extractDomMedia(container)
+        };
+    }
+
+    function mountOnContainer(container, options)
+    {
+        if (!container || container.querySelector('[data-aix-clone-platform="douyin"]'))
+        {
+            return;
+        }
+        const first = extractForContainer(container);
+        if (!first.media.length)
+        {
+            return;
+        }
+        ensurePositioned(container, options.overflowVisible);
+        const identity = first.info ? awemeId(first.info) : hashText((first.media[0].urls[0] || location.pathname) + options.type);
+        const id = `dy-${options.type}-${identity}`;
+        core.api.mountButton({
+            id,
+            type: options.type,
+            container,
+            hover: Boolean(options.hover),
+            getItems: () =>
+            {
+                const latest = extractForContainer(container);
+                return latest.media.length ? latest.media : first.media;
+            },
+            style: options.style
+        });
+    }
+
+    function scan()
+    {
+        if (scanning || !document.documentElement)
+        {
+            return;
+        }
+        scanning = true;
+        try
+        {
+            document.querySelectorAll(".video-detail-container").forEach((container) =>
+            {
+                mountOnContainer(container, {
+                    type: "detail",
+                    style:
+                    {
+                        position: "absolute",
+                        top: "20px",
+                        right: "20px",
+                        width: "40px",
+                        height: "40px",
+                        zIndex: "100"
+                    }
+                });
+            });
+            document.querySelectorAll(".vs-detail-contaier-wrap .leftContainer .YjczwbRZ").forEach((container) =>
+            {
+                mountOnContainer(container, {
+                    type: "vs-detail",
+                    style:
+                    {
+                        position: "absolute",
+                        top: "20px",
+                        right: "20px",
+                        width: "40px",
+                        height: "40px",
+                        zIndex: "100"
+                    }
+                });
+            });
+            const slideModeContainers = Array.from(document.querySelectorAll("#slideMode"));
+            const slideContainers = slideModeContainers.length
+                ? slideModeContainers
+                : Array.from(document.querySelectorAll(".dySwiperSlide"));
+            slideContainers.forEach((container) =>
+            {
+                if (!container.querySelector(".hiddenImgbackgroundPlugin, video, img"))
+                {
+                    return;
+                }
+                mountOnContainer(container, {
+                    type: "slide",
+                    overflowVisible: true,
+                    style:
+                    {
+                        position: "absolute",
+                        top: "20px",
+                        right: "20px",
+                        width: "40px",
+                        height: "40px",
+                        zIndex: "100"
+                    }
+                });
+            });
+            const cardSelectors =
+            [
+                'div[data-e2e="user-post-list"]>ul>li',
+                'div[data-e2e="user-like-list"]>ul>li',
+                'div[data-e2e="author-card-list"]>div>div>ul>li>div',
+                'ul[data-e2e="scroll-list"]>li',
+                "#semiTabPanel0 .jingxuanFeedList .discover-video-card-item",
+                "#waterFallScrollContainer>div",
+                "#search-content-area [data-e2e=\"scroll-list\"] .search-result-card",
+                ".search-result-card"
+            ].join(",");
+            document.querySelectorAll(cardSelectors).forEach((container) =>
+            {
+                mountOnContainer(container, {
+                    type: "card",
+                    hover: true,
+                    overflowVisible: true,
+                    style:
+                    {
+                        position: "absolute",
+                        top: "10px",
+                        right: "10px",
+                        width: "40px",
+                        height: "40px",
+                        zIndex: "100"
+                    }
+                });
+            });
+            document.querySelectorAll("video").forEach((video) =>
+            {
+                const container = video.closest(".video-detail-container, .dySwiperSlide, li, article, [data-e2e]") ||
+                    video.parentElement?.parentElement;
+                if (!container || container.querySelector('[data-aix-clone-platform="douyin"]'))
+                {
+                    return;
+                }
+                mountOnContainer(container, {
+                    type: "video",
+                    hover: true,
+                    overflowVisible: true,
+                    style:
+                    {
+                        position: "absolute",
+                        top: "10px",
+                        right: "10px",
+                        width: "40px",
+                        height: "40px",
+                        zIndex: "100"
+                    }
+                });
+            });
+        }
+        finally
+        {
+            scanning = false;
+        }
+    }
+
+    const scheduleScan = core.api.debounce(scan, 220);
+
+    core.register({
+        platform: PLATFORM,
+        start(api, addCleanup)
+        {
+            scan();
+            scanTimer = setInterval(scan, 1900);
+            observer = new MutationObserver(scheduleScan);
+            observer.observe(document.documentElement, {
+                childList: true,
+                subtree: true
+            });
+            stopApiObserver = core.api.observeJson({
+                shouldObserve: shouldObserveApi,
+                onJson: ingestJson
+            });
+            addCleanup(() =>
+            {
+                stopApiObserver?.();
+                stopApiObserver = null;
+            });
+        },
+        stop()
+        {
+            clearInterval(scanTimer);
+            scanTimer = null;
+            observer?.disconnect();
+            observer = null;
+            stopApiObserver?.();
+            stopApiObserver = null;
+            for (const [element, original] of modifiedPositions)
+            {
+                try
+                {
+                    if (element.dataset.aixClonePositionAdjusted === "1")
+                    {
+                        element.style.position = original.position;
+                        element.style.overflow = original.overflow;
+                        delete element.dataset.aixClonePositionAdjusted;
+                    }
+                }
+                catch (error)
+                {
+                    // 页面节点可能已移除
+                }
+            }
+            modifiedPositions.clear();
+            core.api.clearButtons();
+        }
+    });
+})();

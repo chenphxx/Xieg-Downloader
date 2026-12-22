@@ -1,0 +1,19 @@
+{
+    "name": "xieg-downloader",
+    "version": "1.2.0",
+    "private": true,
+    "type": "module",
+    "description": "面向 Edge 与 Chromium 的资源嗅探、下载与在线更新扩展",
+    "license": "SEE LICENSE IN LICENSE",
+    "repository": {
+        "type": "git",
+        "url": "https://github.com/chenphxx/Xieg-Downloader.git"
+    },
+    "homepage": "https://github.com/chenphxx/Xieg-Downloader#readme",
+    "bugs": {
+        "url": "https://github.com/chenphxx/Xieg-Downloader/issues"
+    },
+    "scripts": {
+        "check": "node scripts/check.mjs"
+    }
+}

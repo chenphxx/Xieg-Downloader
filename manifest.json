@@ -1,0 +1,76 @@
+{
+    "manifest_version": 3,
+    "name": "Xieg-Downloader",
+    "version": "1.2.0",
+    "description": "独立实现的图片、视频、音频与文档资源嗅探下载器",
+    "default_locale": "zh_CN",
+    "icons":
+    {
+        "16": "assets/icons/icon16.png",
+        "48": "assets/icons/icon48.png",
+        "128": "assets/icons/icon128.png"
+    },
+    "action":
+    {
+        "default_title": "Xieg-Downloader",
+        "default_icon":
+        {
+            "16": "assets/icons/icon16.png",
+            "48": "assets/icons/icon48.png",
+            "128": "assets/icons/icon128.png"
+        },
+        "default_popup": "popup/popup.html"
+    },
+    "background":
+    {
+        "service_worker": "background.js",
+        "type": "module"
+    },
+    "options_page": "options/options.html",
+    "homepage_url": "https://github.com/chenphxx/Xieg-Downloader",
+    "permissions":
+    [
+        "downloads",
+        "downloads.shelf",
+        "downloads.open",
+        "contextMenus",
+        "tabs",
+        "scripting",
+        "storage",
+        "unlimitedStorage",
+        "notifications",
+        "webRequest",
+        "offscreen"
+    ],
+    "host_permissions":
+    [
+        "<all_urls>"
+    ],
+    "content_scripts":
+    [
+        {
+            "matches":["<all_urls>"],
+            "js":["content/content.js"],
+            "css":["content/content.css"],
+            "run_at": "document_start"
+        },
+        {
+            "matches":["*://*.douyin.com/*"],
+            "js":["page/embedded-core.js","page/douyin-buttons.js"],
+            "run_at": "document_start",
+            "world": "MAIN"
+        },
+        {
+            "matches":["*://*.tiktok.com/*"],
+            "js":["page/embedded-core.js","page/tiktok-buttons.js"],
+            "run_at": "document_start",
+            "world": "MAIN"
+        },
+        {
+            "matches":["*://x.com/*","*://twitter.com/*"],
+            "js":["page/embedded-core.js","page/x-buttons.js"],
+            "run_at": "document_start",
+            "world": "MAIN"
+        }
+    ]
+}

@@ -530,6 +530,24 @@
         return rect.width > 0 && rect.height > 0;
     }
 
+    /**
+     * 判断元素主体是否位于当前视口内
+     *
+     * @param {HTMLElement} element 待检查元素
+     * @returns {boolean} 至少一半面积位于视口内时返回 true
+     */
+    function isMostlyInViewport(element)
+    {
+        if (!isVisibleElement(element))
+        {
+            return false;
+        }
+        const rect = element.getBoundingClientRect();
+        const width = Math.max(0, Math.min(rect.right, innerWidth) - Math.max(rect.left, 0));
+        const height = Math.max(0, Math.min(rect.bottom, innerHeight) - Math.max(rect.top, 0));
+        return width * height >= rect.width * rect.height * 0.5;
+    }
+
     function isRailCandidate(element, scopeRect)
     {
         if (!isVisibleElement(element) || element === document.body || element === document.documentElement)
@@ -553,12 +571,14 @@
      * 下载按钮优先挂在操作栏上方, 避免占用弹窗右上角关闭按钮的位置
      *
      * @param {HTMLElement} scope 播放器或弹窗容器
+     * @param {HTMLElement} [anchor] 需要显示下载按钮的播放器容器
      * @returns {HTMLElement|null} 操作栏元素
      */
-    function findActionRail(scope)
+    function findActionRail(scope, anchor = scope)
     {
         const scopeRect = scope.getBoundingClientRect();
-        if (scopeRect.width <= 0 || scopeRect.height <= 0)
+        const anchorRect = anchor?.getBoundingClientRect();
+        if (scopeRect.width <= 0 || scopeRect.height <= 0 || !anchorRect)
         {
             return null;
         }
@@ -609,7 +629,11 @@
                 }
                 if (isRailCandidate(node, scopeRect))
                 {
-                    return node;
+                    const railRect = node.getBoundingClientRect();
+                    if (railRect.bottom > anchorRect.top && railRect.top < anchorRect.bottom)
+                    {
+                        return node;
+                    }
                 }
                 if (!node.parentElement || node === scope)
                 {
@@ -626,7 +650,7 @@
         let scope = element;
         for (let depth = 0; depth < 9 && scope && scope !== document.documentElement; depth += 1)
         {
-            const rail = findActionRail(scope);
+            const rail = findActionRail(scope, element);
             if (rail)
             {
                 return rail;
@@ -760,7 +784,6 @@
             : largeOverlay
                 ? authorWorksMode ? "overlay-safe-author" : "overlay-safe"
                 : "container";
-        const isOverlayPlacement = placement === "overlay-safe" || placement === "overlay-safe-author";
         let style;
         if (actionRail)
         {
@@ -786,8 +809,8 @@
             style = typeof options.style === "function" ? options.style(container) : options.style;
         }
 
-        const existing = container.querySelector(`[data-aix-clone-embed="${id}"]`) ||
-            overlayLayer?.querySelector(`[data-aix-clone-embed="${id}"]`);
+        const existing = Array.from(document.querySelectorAll('[data-aix-clone-platform="douyin"]'))
+            .find((element) => element.dataset.aixCloneEmbed === id);
         if (existing && (existing.parentElement !== mountContainer || existing.dataset.aixClonePlacement !== placement))
         {
             core.api.removeButton(id);
@@ -812,15 +835,9 @@
         if (host)
         {
             host.dataset.aixClonePlacement = placement;
-            if (isOverlayPlacement)
-            {
-                overlayOwners.set(id, container);
-            }
-            else
-            {
-                overlayOwners.delete(id);
-            }
+            overlayOwners.set(id, container);
         }
+        return host?.dataset.aixCloneEmbed || String(id).replace(/[^a-zA-Z0-9_-]/g, "_");
     }
 
     function textNodeVisible(node)
@@ -914,6 +931,28 @@
         return elementLooksSelected(worksLabel) || thumbnailCount >= 3;
     }
 
+    /**
+     * 判断播放器上下切换按钮是否实际可见
+     *
+     * @returns {boolean} 上下切换按钮可见时返回 true
+     */
+    function isVideoSwitcherVisible()
+    {
+        for (const switcher of document.querySelectorAll(".xgplayer-playswitch"))
+        {
+            if (!isMostlyInViewport(switcher) || switcher.closest(".positionBox")?.classList.contains("hideChangeVideo"))
+            {
+                continue;
+            }
+            const rect = switcher.getBoundingClientRect();
+            if (rect.width >= 24 && rect.height >= 48)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     function clearDouyinButtons(all)
     {
         for (const host of Array.from(document.querySelectorAll('[data-aix-clone-platform="douyin"]')))
@@ -981,7 +1020,7 @@
                 overlayLayer = null;
             }
             pruneDetachedOverlayButtons();
-            authorWorksMode = isAuthorWorksPanelActive();
+            authorWorksMode = isAuthorWorksPanelActive() && isVideoSwitcherVisible();
             document.querySelectorAll(".video-detail-container").forEach((container) =>
             {
                 mountOnContainer(container, {
@@ -1006,16 +1045,28 @@
                 });
             });
             const slideModeContainers = Array.from(document.querySelectorAll("#slideMode"));
+            const swiperContainers = slideModeContainers.length
+                ? []
+                : Array.from(document.querySelectorAll(".dySwiperSlide"));
+            const backgroundSlides = swiperContainers.filter((container) =>
+                container.querySelector(".hiddenImgbackgroundPlugin"));
             const slideContainers = slideModeContainers.length
                 ? slideModeContainers
-                : Array.from(document.querySelectorAll(".dySwiperSlide"));
+                : backgroundSlides.length
+                    ? backgroundSlides
+                    : swiperContainers;
+            const activeSlideIds = new Set();
             slideContainers.forEach((container) =>
             {
+                if (!isMostlyInViewport(container))
+                {
+                    return;
+                }
                 if (!container.querySelector(".hiddenImgbackgroundPlugin, video, img"))
                 {
                     return;
                 }
-                mountOnContainer(container, {
+                const id = mountOnContainer(container, {
                     type: "slide",
                     overflowVisible: true,
                     style:
@@ -1028,7 +1079,28 @@
                         zIndex: "100"
                     }
                 });
+                if (id)
+                {
+                    activeSlideIds.add(id);
+                }
             });
+            document.querySelectorAll('[data-aix-clone-platform="douyin"][data-aix-clone-type="slide"]')
+                .forEach((host) =>
+                {
+                    if (activeSlideIds.has(host.dataset.aixCloneEmbed))
+                    {
+                        return;
+                    }
+                    const id = host.dataset.aixCloneEmbed;
+                    if (id)
+                    {
+                        core.api.removeButton(id);
+                    }
+                    if (host.isConnected)
+                    {
+                        host.remove();
+                    }
+                });
             const cardSelectors =
             [
                 'div[data-e2e="user-post-list"]>ul>li',
@@ -1061,7 +1133,8 @@
             {
                 const container = video.closest(".video-detail-container, .dySwiperSlide, li, article, [data-e2e]") ||
                     video.parentElement?.parentElement;
-                if (!container || container.querySelector('[data-aix-clone-platform="douyin"]'))
+                if (!container || container.querySelector('[data-aix-clone-platform="douyin"]') ||
+                    Array.from(overlayOwners.values()).includes(container))
                 {
                     return;
                 }

@@ -125,7 +125,7 @@ function render()
             <div class="upd-status">
                 <span class="upd-warning">${icon("folder", 27)}</span>
                 <h2>首次自动更新需要一次目录授权</h2>
-                <p>请选择当前在 <code>edge://extensions/</code> 中加载的扩展根目录, 即包含 <code>manifest.json</code> 的项目文件夹。浏览器会记住这次只读授权, 后续版本可直接自动更新。</p>
+                <p>请选择当前在 <code>edge://extensions/</code> 中加载的扩展根目录, 即包含 <code>manifest.json</code> 的项目文件夹。浏览器会记住这次读写授权, 后续版本可直接自动更新。</p>
             </div>
             ${state.message ? `<div class="upd-error-box">${state.message}</div>` : ""}
             <p class="upd-source-note">授权后, 更新页会自动下载并校验 GitHub Release, 写入扩展运行文件, 最后调用扩展重载。你的设置、下载记录和下载文件不会被删除。</p>
@@ -263,7 +263,7 @@ async function beginUpdate(interactive)
         if (directoryCodes.includes(error.code))
         {
             state.status = "authorize";
-            state.message = error.message || "";
+            state.message = error.code === "DIRECTORY_ACCESS_REQUIRED" ? "" : (error.message || "");
         }
         else
         {

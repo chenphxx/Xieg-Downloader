@@ -1226,10 +1226,14 @@
 
     const scheduleScan = core.api.debounce(scan, 220);
 
-    core.register({
+    const registration =
+    {
         platform: PLATFORM,
         start(api, addCleanup)
         {
+            clearInterval(scanTimer);
+            observer?.disconnect();
+            stopApiObserver?.();
             scan();
             scanTimer = setInterval(scan, 1900);
             observer = new MutationObserver(scheduleScan);
@@ -1277,5 +1281,11 @@
             overlayLayer?.remove();
             overlayLayer = null;
         }
-    });
+    };
+
+    // 旧版公共核心不会重启已运行的注册项, 此时由新脚本直接接管热更新后的扫描
+    if (!core.register(registration))
+    {
+        registration.start(core.api, () => {});
+    }
 })();

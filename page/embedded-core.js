@@ -1375,11 +1375,16 @@
     {
         if (!registration?.platform || typeof registration.start !== "function")
         {
-            return;
+            return false;
+        }
+        if (state.started)
+        {
+            stopPlatform();
         }
         state.platform = registration.platform;
         state.registration = registration;
         startPlatform();
+        return true;
     }
 
     globalThis.AixCloneEmbedded =

@@ -18,6 +18,7 @@
     const overlayOwners = new Map();
     let overlayLayer = null;
     let lastPageUrl = location.href;
+    let authorWorksMode = false;
     let observer = null;
     let scanTimer = null;
     let scanning = false;
@@ -655,11 +656,11 @@
      *
      * @returns {object} 固定定位样式
      */
-    function getOverlaySafeStyle()
+    function getOverlaySafeStyle(authorMode = false)
     {
         return {
             position: "fixed",
-            top: "31vh",
+            top: authorMode ? "20vh" : "31vh",
             left: "68vw",
             right: "auto",
             bottom: "auto",
@@ -754,14 +755,19 @@
         const largeOverlay = isLargeOverlayContainer(container);
         const actionRail = options.preferActionRail || largeOverlay ? findActionRailNear(container) : null;
         const mountContainer = actionRail || (largeOverlay ? getOverlayLayer() : container);
-        const placement = actionRail ? "action-rail" : largeOverlay ? "overlay-safe" : "container";
+        const placement = actionRail
+            ? authorWorksMode ? "action-rail-author" : "action-rail"
+            : largeOverlay
+                ? authorWorksMode ? "overlay-safe-author" : "overlay-safe"
+                : "container";
+        const isOverlayPlacement = placement === "overlay-safe" || placement === "overlay-safe-author";
         let style;
         if (actionRail)
         {
             ensurePositioned(actionRail, true);
             style = {
                 position: "absolute",
-                top: "-84px",
+                top: authorWorksMode ? "-142px" : "-84px",
                 left: "50%",
                 right: "auto",
                 transform: "translateX(-50%)",
@@ -772,7 +778,7 @@
         }
         else if (largeOverlay)
         {
-            style = getOverlaySafeStyle();
+            style = getOverlaySafeStyle(authorWorksMode);
         }
         else
         {
@@ -806,7 +812,7 @@
         if (host)
         {
             host.dataset.aixClonePlacement = placement;
-            if (placement === "overlay-safe")
+            if (isOverlayPlacement)
             {
                 overlayOwners.set(id, container);
             }
@@ -913,7 +919,8 @@
         for (const host of Array.from(document.querySelectorAll('[data-aix-clone-platform="douyin"]')))
         {
             const placement = host.dataset.aixClonePlacement;
-            if (!all && placement !== "overlay-safe" && placement !== "action-rail")
+            if (!all && placement !== "overlay-safe" && placement !== "overlay-safe-author" &&
+                placement !== "action-rail" && placement !== "action-rail-author")
             {
                 continue;
             }
@@ -974,11 +981,7 @@
                 overlayLayer = null;
             }
             pruneDetachedOverlayButtons();
-            if (isAuthorWorksPanelActive())
-            {
-                clearDouyinButtons(false);
-                return;
-            }
+            authorWorksMode = isAuthorWorksPanelActive();
             document.querySelectorAll(".video-detail-container").forEach((container) =>
             {
                 mountOnContainer(container, {

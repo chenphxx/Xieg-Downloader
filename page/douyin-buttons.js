@@ -15,6 +15,7 @@
     const PLATFORM = "douyin";
     const registry = new Map();
     const modifiedPositions = new Map();
+    let overlayLayer = null;
     let observer = null;
     let scanTimer = null;
     let scanning = false;
@@ -597,9 +598,8 @@
         for (const marker of [textMarker, ...attributeMarkers].filter(Boolean))
         {
             let node = marker;
-            for (let depth = 0; depth < 9 && node?.parentElement && node !== scope; depth += 1)
+            for (let depth = 0; depth < 9 && node && node !== scope?.parentElement; depth += 1)
             {
-                node = node.parentElement;
                 if (node === document.body || node === document.documentElement)
                 {
                     break;
@@ -608,9 +608,77 @@
                 {
                     return node;
                 }
+                if (!node.parentElement || node === scope)
+                {
+                    break;
+                }
+                node = node.parentElement;
             }
         }
         return null;
+    }
+
+    function findActionRailNear(element)
+    {
+        let scope = element;
+        for (let depth = 0; depth < 9 && scope && scope !== document.documentElement; depth += 1)
+        {
+            const rail = findActionRail(scope);
+            if (rail)
+            {
+                return rail;
+            }
+            if (scope === document.body)
+            {
+                break;
+            }
+            scope = scope.parentElement;
+        }
+        return null;
+    }
+
+    function isLargeOverlayContainer(container)
+    {
+        const rect = container.getBoundingClientRect();
+        const coversViewport = rect.width >= innerWidth * 0.65 &&
+            rect.height >= innerHeight * 0.55;
+        const rightModalPanel = rect.height >= innerHeight * 0.55 &&
+            rect.width >= innerWidth * 0.25 &&
+            rect.right >= innerWidth * 0.9;
+        return (coversViewport || rightModalPanel) && rect.width > 0 && rect.height > 0;
+    }
+
+    /**
+     * 大型弹窗的安全定位: 视口约 68% / 31% 处, 位于右侧操作栏上方
+     *
+     * @returns {object} 固定定位样式
+     */
+    function getOverlaySafeStyle()
+    {
+        return {
+            position: "fixed",
+            top: "31vh",
+            left: "68vw",
+            right: "auto",
+            bottom: "auto",
+            transform: "translate(-50%, -50%)",
+            width: "40px",
+            height: "40px",
+            zIndex: "1000"
+        };
+    }
+
+    function getOverlayLayer()
+    {
+        if (overlayLayer?.isConnected)
+        {
+            return overlayLayer;
+        }
+        overlayLayer = document.createElement("div");
+        overlayLayer.id = "aix-clone-douyin-overlay-layer";
+        overlayLayer.style.cssText = "position:fixed;inset:0;z-index:2147483000;overflow:visible;pointer-events:none;";
+        document.documentElement.appendChild(overlayLayer);
+        return overlayLayer;
     }
 
     function clamp(value, minimum, maximum)
@@ -681,9 +749,10 @@
         }
         const identity = first.info ? awemeId(first.info) : hashText((first.media[0].urls[0] || location.pathname) + options.type);
         const id = `dy-${options.type}-${identity}`;
-        const actionRail = options.preferActionRail ? findActionRail(container) : null;
-        const mountContainer = actionRail || container;
-        const placement = actionRail ? "action-rail" : "container";
+        const largeOverlay = isLargeOverlayContainer(container);
+        const actionRail = options.preferActionRail || largeOverlay ? findActionRailNear(container) : null;
+        const mountContainer = actionRail || (largeOverlay ? getOverlayLayer() : container);
+        const placement = actionRail ? "action-rail" : largeOverlay ? "overlay-safe" : "container";
         let style;
         if (actionRail)
         {
@@ -699,13 +768,18 @@
                 zIndex: "1000"
             };
         }
+        else if (largeOverlay)
+        {
+            style = getOverlaySafeStyle();
+        }
         else
         {
             ensurePositioned(container, options.overflowVisible);
             style = typeof options.style === "function" ? options.style(container) : options.style;
         }
 
-        const existing = container.querySelector(`[data-aix-clone-embed="${id}"]`);
+        const existing = container.querySelector(`[data-aix-clone-embed="${id}"]`) ||
+            overlayLayer?.querySelector(`[data-aix-clone-embed="${id}"]`);
         if (existing && (existing.parentElement !== mountContainer || existing.dataset.aixClonePlacement !== placement))
         {
             core.api.removeButton(id);
@@ -896,6 +970,8 @@
             }
             modifiedPositions.clear();
             core.api.clearButtons();
+            overlayLayer?.remove();
+            overlayLayer = null;
         }
     });
 })();

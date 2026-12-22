@@ -117,6 +117,34 @@
     }
 
     /**
+     * 判断当前内容脚本是否仍属于有效的扩展上下文
+     *
+     * @returns {boolean} 扩展重新加载后, 旧内容脚本会返回 false
+     */
+    function hasValidExtensionContext()
+    {
+        try
+        {
+            return Boolean(globalThis.chrome?.runtime?.id);
+        }
+        catch (error)
+        {
+            return false;
+        }
+    }
+
+    /**
+     * 判断错误是否由扩展重新加载导致
+     *
+     * @param {unknown} error 捕获到的异常
+     * @returns {boolean} 是否为失活的扩展上下文
+     */
+    function isExtensionContextInvalidated(error)
+    {
+        return /extension context invalidated/i.test(String(error?.message || error || ""));
+    }
+
+    /**
      * 将主世界脚本的下载请求转发给后台
      *
      * @param {MessageEvent} event 页面消息事件
@@ -125,10 +153,16 @@
     async function handleEmbeddedWindowMessage(event)
     {
         if (event.source !== window || event.data?.source !== "aix-clone-embedded" ||
-            event.data?.type !== "DOWNLOAD_REQUEST")
+            !["DOWNLOAD_REQUEST", "DOWNLOAD_REQUEST_V2"].includes(event.data?.type))
         {
             return;
         }
+        if (!hasValidExtensionContext())
+        {
+            // 扩展更新后旧页面的监听器仍会收到消息, 交给补注入的新监听器处理
+            return;
+        }
+        event.stopImmediatePropagation();
         const request = event.data;
         const platform = getEmbeddedPlatform();
         let response;
@@ -160,6 +194,11 @@
         }
         catch (error)
         {
+            if (isExtensionContextInvalidated(error))
+            {
+                // 扩展恰好在请求期间重载时, 不把已发出的下载误报为失败
+                return;
+            }
             response = {
                 ok: false,
                 error: error.message || "下载请求失败"
@@ -1093,7 +1132,8 @@
         }
     });
 
-    window.addEventListener("message", handleEmbeddedWindowMessage);
+    // 捕获阶段处理并阻止旧请求继续传播, 避免同一请求被重复转发
+    window.addEventListener("message", handleEmbeddedWindowMessage, true);
 
     postEmbeddedConfig();
     loadSettings();

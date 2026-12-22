@@ -6,6 +6,46 @@
 {
     "use strict";
 
+    const DOWNLOAD_REQUEST_TYPE = "DOWNLOAD_REQUEST_V2";
+
+    /**
+     * 扩展更新后旧版主世界脚本仍在运行, 将旧请求改成新类型以绕过失效的内容脚本
+     */
+    function installLegacyRequestBridge()
+    {
+        if (globalThis.__AIX_CLONE_REQUEST_BRIDGE_V2__ || typeof globalThis.postMessage !== "function")
+        {
+            return;
+        }
+        const originalPostMessage = globalThis.postMessage;
+        try
+        {
+            globalThis.postMessage = function(message, ...rest)
+            {
+                if (message && typeof message === "object" &&
+                    message.source === "aix-clone-embedded" && message.type === "DOWNLOAD_REQUEST")
+                {
+                    return Reflect.apply(originalPostMessage, this, [
+                        {
+                            ...message,
+                            type: DOWNLOAD_REQUEST_TYPE
+                        },
+                        ...rest
+                    ]);
+                }
+                return Reflect.apply(originalPostMessage, this, [message, ...rest]);
+            };
+            Object.defineProperty(globalThis, "__AIX_CLONE_REQUEST_BRIDGE_V2__", {
+                value: true
+            });
+        }
+        catch (error)
+        {
+            // 页面锁定 postMessage 时保持原行为
+        }
+    }
+
+    installLegacyRequestBridge();
     if (globalThis.AixCloneEmbedded)
     {
         return;
@@ -601,7 +641,7 @@
             });
             window.postMessage({
                 source: "aix-clone-embedded",
-                type: "DOWNLOAD_REQUEST",
+                type: DOWNLOAD_REQUEST_TYPE,
                 requestId,
                 platform: state.platform,
                 pageUrl: location.href,

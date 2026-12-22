@@ -150,6 +150,13 @@
         .aix-embed-panel[hidden] {
             display: none;
         }
+        .aix-embed-panel[popover] {
+            position: fixed;
+            inset: auto;
+            margin: 0;
+            overflow-y: auto;
+            color-scheme: light;
+        }
         .aix-embed-panel.to-left {
             right: calc(100% + 10px);
         }
@@ -549,6 +556,17 @@
     {
         if (state.activePanel)
         {
+            try
+            {
+                if (state.activePanel.matches(":popover-open"))
+                {
+                    state.activePanel.hidePopover();
+                }
+            }
+            catch (error)
+            {
+                // 不支持 Popover API 时按普通绝对定位面板关闭
+            }
             state.activePanel.hidden = true;
             state.activePanel.innerHTML = "";
         }
@@ -703,9 +721,44 @@
         }
         closePanel();
         populatePanel(control, panel);
-        panel.classList.remove("to-left", "to-right");
-        const rect = host.getBoundingClientRect();
-        panel.classList.add(rect.left < 280 ? "to-right" : "to-left");
+        const hostRect = host.getBoundingClientRect();
+        let openedAsPopover = false;
+        if (typeof panel.showPopover === "function")
+        {
+            try
+            {
+                panel.setAttribute("popover", "manual");
+                panel.hidden = false;
+                panel.showPopover();
+                const panelRect = panel.getBoundingClientRect();
+                let left = hostRect.left - panelRect.width - 10;
+                if (left < 8)
+                {
+                    left = hostRect.right + 10;
+                }
+                left = Math.min(Math.max(8, left), Math.max(8, innerWidth - panelRect.width - 8));
+                let top = hostRect.top;
+                if (top + panelRect.height > innerHeight - 8)
+                {
+                    top = innerHeight - panelRect.height - 8;
+                }
+                top = Math.max(8, top);
+                panel.style.left = `${Math.round(left)}px`;
+                panel.style.top = `${Math.round(top)}px`;
+                panel.style.right = "auto";
+                panel.style.bottom = "auto";
+                openedAsPopover = panel.matches(":popover-open");
+            }
+            catch (error)
+            {
+                openedAsPopover = false;
+            }
+        }
+        if (!openedAsPopover)
+        {
+            panel.classList.remove("to-left", "to-right");
+            panel.classList.add(hostRect.left < 280 ? "to-right" : "to-left");
+        }
         panel.hidden = false;
         state.activePanel = panel;
         state.activeHost = host;

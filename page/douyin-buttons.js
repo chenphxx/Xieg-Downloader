@@ -660,7 +660,7 @@
     {
         return {
             position: "fixed",
-            top: authorMode ? "20vh" : "31vh",
+            top: authorMode ? "18vh" : "31vh",
             left: "68vw",
             right: "auto",
             bottom: "auto",
@@ -767,7 +767,7 @@
             ensurePositioned(actionRail, true);
             style = {
                 position: "absolute",
-                top: authorWorksMode ? "-142px" : "-84px",
+                top: authorWorksMode ? "-170px" : "-84px",
                 left: "50%",
                 right: "auto",
                 transform: "translateX(-50%)",

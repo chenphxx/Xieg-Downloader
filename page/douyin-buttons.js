@@ -1185,10 +1185,20 @@
             });
             document.querySelectorAll("video").forEach((video) =>
             {
+                if (!isMostlyInViewport(video) ||
+                    Array.from(overlayOwners.values()).some((owner) => owner?.contains?.(video)))
+                {
+                    return;
+                }
                 const container = video.closest(".video-detail-container, .dySwiperSlide, li, article, [data-e2e]") ||
                     video.parentElement?.parentElement;
                 if (!container || container.querySelector('[data-aix-clone-platform="douyin"]') ||
                     Array.from(overlayOwners.values()).includes(container))
+                {
+                    return;
+                }
+                const rect = video.getBoundingClientRect();
+                if (rect.width < 180 || rect.height < 180)
                 {
                     return;
                 }

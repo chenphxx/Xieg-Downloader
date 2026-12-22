@@ -682,6 +682,39 @@
             }
             scope = scope.parentElement;
         }
+        const anchorRect = element?.getBoundingClientRect();
+        if (anchorRect && anchorRect.width > 0 && anchorRect.height > 0)
+        {
+            const viewportRect =
+            {
+                left: 0,
+                top: 0,
+                right: innerWidth,
+                bottom: innerHeight,
+                width: innerWidth,
+                height: innerHeight
+            };
+            const candidates = Array.from(document.querySelectorAll(".positionBox > *"))
+                .filter((candidate) =>
+                {
+                    if (!isRailCandidate(candidate, viewportRect))
+                    {
+                        return false;
+                    }
+                    const rect = candidate.getBoundingClientRect();
+                    return rect.bottom > anchorRect.top && rect.top < anchorRect.bottom;
+                })
+                .sort((left, right) =>
+                {
+                    const leftRect = left.getBoundingClientRect();
+                    const rightRect = right.getBoundingClientRect();
+                    return rightRect.left - leftRect.left || rightRect.height - leftRect.height;
+                });
+            if (candidates.length)
+            {
+                return candidates[0];
+            }
+        }
         return null;
     }
 

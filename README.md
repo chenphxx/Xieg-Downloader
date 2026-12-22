@@ -2,8 +2,6 @@
 
 [![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
 
-GitHub 仓库: [chenphxx/Xieg-Downloader](https://github.com/chenphxx/Xieg-Downloader)
-
 这是一个面向 Edge / Chromium 的 Manifest V3 扩展, 功能与`AIX Downloader`相同, AIX目前会被douyin网页版检测到, 并且禁止使用, 本插件在复刻功能的前提下, 不会被douyin检测并禁用
 
 本仓库不包含原插件的压缩源码、远程脚本、广告、统计逻辑或品牌图片, 与官方产品无关
@@ -29,7 +27,8 @@ GitHub 仓库: [chenphxx/Xieg-Downloader](https://github.com/chenphxx/Xieg-Downl
 - 下载归类规则编辑与图片过滤规则导入/导出
 - 工具栏弹窗 `版本更新` 按钮, 在线检查 GitHub Releases 最新正式版本
 - 发现新版本后可选择暂不更新或更新到最新版本
-- 浏览器管理的安装优先使用原生更新通道, 解压缩安装可下载 GitHub Release 更新包
+- 浏览器管理的安装优先使用原生更新通道, 解压缩安装可在目录授权后自动下载、校验、覆盖文件并重新加载
+- 更新包使用 Release SHA-256 校验, 解压时逐个验证大小与 CRC, 最后写入 manifest.json
 
 ## 安装方式
 
@@ -61,14 +60,16 @@ GitHub 仓库: [chenphxx/Xieg-Downloader](https://github.com/chenphxx/Xieg-Downl
 2. 扩展请求公开的 GitHub `releases/latest` API, 读取最新正式版本号、更新说明与发布资产
 3. 版本较新时显示确认弹窗, 由用户决定是否更新
 4. 通过扩展商店或企业策略由浏览器管理的安装会先请求 `chrome.runtime.requestUpdateCheck()` 原生更新通道
-5. 使用 `加载解压缩的扩展` 安装时, 浏览器不允许扩展改写自己的源码目录, 因此会下载 `Xieg-Downloader-v版本号.zip` 到 `Downloads/Xieg-Downloader-updates`
-6. 解压更新包覆盖扩展目录, 然后在 `edge://extensions/` 点击 `重新加载`
+5. 使用 `加载解压缩的扩展` 安装时, 点击更新会打开独立自动更新页
+6. 首次使用由浏览器安全机制要求授权一次扩展根目录, 在目录选择窗口选择包含 `manifest.json` 的项目目录
+7. 扩展通过 File System Access API 在浏览器内下载并校验 SHA-256、解压验证运行文件、自动覆盖文件, 最后调用 `chrome.runtime.reload()` 重新加载
+8. 目录句柄保存在 IndexedDB, 后续点击更新无需再次选择目录、解压、替换或手动重载
 
 发布新版本的维护流程:
 
 1. 同步更新 `manifest.json`, `package.json`, `options/options.html` 与 `CHANGELOG.md` 中的版本号
 2. 提交并推送 `main`
-3. 创建并推送 `v版本号` 标签, 例如 `git tag v1.2.0`、`git push origin v1.2.0`
+3. 创建并推送 `v版本号` 标签, 例如 `git tag v1.3.0`、`git push origin v1.3.0`
 4. 运行 `pwsh ./scripts/release.ps1 -Version 版本号 -Publish` 校验源码、生成 ZIP 与 SHA-256 文件并创建 GitHub Release
 
 要让商店安装的版本在后台完全自动升级, 仍需发布到 Edge 加载项商店或 Chrome 应用商店; 自托管 CRX 自动升级还需要稳定扩展密钥、签名的 `.crx`、`update_url` 更新清单 XML, 以及 Edge 企业策略或受管部署配合
@@ -78,13 +79,14 @@ GitHub 仓库: [chenphxx/Xieg-Downloader](https://github.com/chenphxx/Xieg-Downl
 ```text
 manifest.json           扩展清单
 background.js           Service Worker, 网络嗅探、下载和消息路由
-common/                 默认配置、工具函数、无依赖 ZIP 打包
+common/                 默认配置、工具函数、无依赖 ZIP 打包与自动更新器
 content/                页面扫描、拖拽、快捷键和框选脚本
 page/                   抖音、TikTok、X 主世界内嵌按钮与接口观察脚本
 ui/                     弹窗与完整扫描页共用界面
 popup/                  工具栏弹窗入口
 imagePage/              完整扫描页入口
 options/                深色设置页
+update/                 自动下载、校验、解压、写入与重载的独立更新页
 offscreen.*             提示音播放
 assets/                 自绘图标与提示音
 scripts/check.mjs       源码语法与 JSON 校验
@@ -102,7 +104,7 @@ npm run check
 
 内嵌按钮使用路由到本机测试内容的 `douyin.com`、`tiktok.com`、`x.com` 页面验证, 覆盖 React Props、详情页全局数据、TikTok 接口响应、媒体选项面板、后台下载命名与平台开关
 
-在线更新使用隔离 Edge 实际请求本仓库 GitHub Releases 验证版本比较、确认弹窗和更新包下载
+在线更新使用隔离 Edge 实际请求本仓库 GitHub Releases, 验证版本比较、SHA-256 校验、ZIP 解压、运行文件写入、重新加载和更新完成页面
 
 ## 能力边界
 
@@ -114,13 +116,14 @@ npm run check
 - 内嵌按钮只处理页面公开暴露的媒体数据, 不绕过登录鉴权、付费内容、DRM 或访问限制
 - ZIP 打包需要扩展页面能读取资源响应, 受跨域鉴权或一次性签名限制的资源可能无法打包, 但通常仍可交给浏览器原生下载
 - 原插件内置的站点专用远程提取脚本未复刻, 复刻版使用通用的 DOM 与网络嗅探策略
-- 扩展无法绕过浏览器安全边界自动覆盖一个已加载的解压缩目录; 没有商店或受管更新通道时, 最后一步需要用户解压并重新加载
+- 解压缩安装的首次自动更新必须由用户在系统目录选择窗口授权一次扩展根目录, 这是浏览器安全边界; 授权保存在扩展自己的 IndexedDB 中, 后续更新全自动完成
+- 自动更新只覆盖扩展运行文件, 不会修改 README、CHANGELOG、LICENSE、脚本或项目中其他用户文件
 - GitHub API 未认证请求存在每小时速率限制, 手动点击版本更新的正常使用不会触发限制
 
 ## 许可证
 
 本项目采用 [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE), SPDX 标识为 `LicenseRef-MITNC-1.0`
 
-MITNC-1.0 基于 MIT 风格条款, 但不向 Anthropic, PBC 及其关联方、代理和自动化系统授予任何权利, 因此属于 source-available 自定义许可证, 不是 OSI 认可的开源许可证, GitHub 可能将其识别为 `Other`
+MITNC-1.0 基于 MIT 风格条款, 但不向 Anthropic, PBC 及其关联方、代理和自动化系统授予任何权利
 
 许可证原文与说明参考 [the-shop/mitnc](https://github.com/the-shop/mitnc)

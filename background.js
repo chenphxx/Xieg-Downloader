@@ -1125,6 +1125,9 @@ async function checkForUpdates()
         const asset = assets.find((entry) => /\.zip$/i.test(entry.name || "")) ||
             assets.find((entry) => /\.crx$/i.test(entry.name || "")) ||
             null;
+        const checksumAsset = asset
+            ? assets.find((entry) => entry.name === `${asset.name}.sha256` || /\.sha256$/i.test(entry.name || ""))
+            : null;
         return {
             ok: true,
             available: compareVersions(latestVersion, currentVersion) > 0,
@@ -1138,6 +1141,8 @@ async function checkForUpdates()
             downloadUrl: asset?.browser_download_url || "",
             downloadName: asset?.name || "",
             assetSize: Number(asset?.size) || 0,
+            checksumUrl: checksumAsset?.browser_download_url || "",
+            checksumName: checksumAsset?.name || "",
             repositoryUrl
         };
     }

@@ -843,7 +843,7 @@ function renderUpdateModal(state, elements)
                 <span class="is-latest">最新 <b>v${escapeHtml(result.latestVersion)}</b></span>
             </div>
             ${notes ? `<div class="aix-update-notes">${escapeHtml(notes)}</div>` : '<p class="aix-update-message">新版本包含功能改进与问题修复。</p>'}
-            <p class="aix-update-hint">点击“更新到最新版本”后, 浏览器管理的安装会尝试自动更新, 解压缩安装会下载对应的 GitHub Release 更新包。</p>
+            <p class="aix-update-hint">点击“更新到最新版本”后会自动下载、校验、写入扩展文件并重新加载, 无需手动解压或替换。首次自动更新需在打开的更新页面选择一次扩展根目录授权。</p>
         `;
         actions = `
             <button type="button" class="aix-outline-btn" data-action="close-modal">暂不更新</button>
@@ -915,25 +915,14 @@ function renderUpdateModal(state, elements)
         `;
         actions = '<button type="button" class="aix-primary" data-action="close-modal">知道了</button>';
     }
-    else if (update.status === "downloaded")
+    else if (update.status === "opening-updater")
     {
         body = `
-            <div class="aix-update-success">
-                ${icon("check", 34)}
-                <h2>更新包已开始下载</h2>
-                <p>当前通过“加载解压缩的扩展”运行, 浏览器不会自动覆盖本地源码, 请按以下步骤完成更新:</p>
+            <div class="aix-update-loading">
+                <span class="aix-spinner"></span>
+                <strong>正在打开自动更新页面</strong>
+                <span>更新将自动下载、校验、写入并重新加载扩展…</span>
             </div>
-            <ol class="aix-update-steps">
-                <li>等待浏览器下载完成 <code>${escapeHtml(update.filename || "更新包")}</code></li>
-                <li>解压更新包, 将内容覆盖到当前扩展所在目录</li>
-                <li>打开 <code>edge://extensions/</code>, 点击扩展卡片上的“重新加载”</li>
-            </ol>
-            <p class="aix-update-hint">更新不会删除扩展本地存储中的设置与下载记录。</p>
-        `;
-        actions = `
-            <button type="button" class="aix-outline-btn" data-action="update-open-release">打开发布页</button>
-            <button type="button" class="aix-outline-btn" data-action="update-show-download">定位下载文件</button>
-            <button type="button" class="aix-primary" data-action="close-modal">知道了</button>
         `;
     }
     else if (update.status === "manual")
@@ -1015,55 +1004,49 @@ async function applyExtensionUpdate(state, elements)
         return;
     }
     const result = state.update.result;
-    state.update.status = "applying";
-    renderModal(state, elements);
-    let browserResult = null;
+    let installType = "development";
     try
     {
-        browserResult = await chrome.runtime.sendMessage({ type: "update:request-browser" });
+        const self = await chrome.management.getSelf();
+        installType = self?.installType || installType;
     }
     catch (error)
     {
-        browserResult = { available: false };
+        installType = "development";
     }
-    if (browserResult?.available)
+    if (installType !== "development")
     {
-        state.update.status = "browser-updating";
+        state.update.status = "applying";
         renderModal(state, elements);
-        return;
-    }
-    if (result.downloadUrl)
-    {
-        state.update.status = "downloading";
-        renderModal(state, elements);
-        let downloadResult;
+        let browserResult = null;
         try
         {
-            downloadResult = await chrome.runtime.sendMessage({
-                type: "update:download",
-                downloadUrl: result.downloadUrl,
-                version: result.latestVersion
-            });
+            browserResult = await chrome.runtime.sendMessage({ type: "update:request-browser" });
         }
         catch (error)
         {
-            downloadResult = {
-                ok: false,
-                error: error.message || "更新包下载失败"
-            };
+            browserResult = { available: false };
         }
-        if (downloadResult?.ok)
+        if (browserResult?.available)
         {
-            state.update.status = "downloaded";
-            state.update.downloadId = downloadResult.downloadId;
-            state.update.filename = downloadResult.filename;
+            state.update.status = "browser-updating";
+            renderModal(state, elements);
+            return;
         }
-        else
-        {
-            state.update.status = "error";
-            state.update.error = downloadResult?.error || "更新包下载失败";
-        }
+    }
+    if (result.downloadUrl)
+    {
+        state.update.status = "opening-updater";
         renderModal(state, elements);
+        const query = new URLSearchParams({
+            version: result.latestVersion,
+            from: chrome.runtime.getManifest().version
+        });
+        await chrome.tabs.create({
+            url: chrome.runtime.getURL(`update/update.html?${query.toString()}`),
+            active: true
+        });
+        setTimeout(() => window.close(), 350);
         return;
     }
     chrome.tabs.create({ url: result.releaseUrl });
@@ -1189,6 +1172,26 @@ function showToast(text, type = "success")
         toast.classList.remove("is-visible");
         setTimeout(() => toast.remove(), 220);
     }, 2400);
+}
+
+async function showRecentAutomaticUpdate()
+{
+    try
+    {
+        const stored = await chrome.storage.local.get("lastAutomaticUpdate");
+        const update = stored.lastAutomaticUpdate;
+        if (!update || update.notified || Date.now() - Number(update.appliedAt || 0) > 5 * 60 * 1000)
+        {
+            return;
+        }
+        update.notified = true;
+        await chrome.storage.local.set({ lastAutomaticUpdate: update });
+        setTimeout(() => showToast(`已自动更新到 v${update.target}`), 250);
+    }
+    catch (error)
+    {
+        // 更新完成提示失败不影响扩展使用
+    }
 }
 
 function selectVisible(state, elements)
@@ -2149,6 +2152,10 @@ export async function mountScanner(options)
     renderFilterBar(state, elements);
     renderDetails(state, elements);
     renderResults(state, elements);
+    if (mode === "popup")
+    {
+        showRecentAutomaticUpdate();
+    }
     await refreshRecords(state, elements);
     await refreshResources(state, elements, false);
 

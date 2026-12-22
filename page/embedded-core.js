@@ -132,8 +132,9 @@
             position: absolute;
             top: 0;
             z-index: 2147483647;
-            width: 244px;
-            max-width: min(280px, calc(100vw - 24px));
+            width: max-content;
+            min-width: 244px;
+            max-width: min(360px, calc(100vw - 24px));
             max-height: min(500px, calc(100vh - 24px));
             padding: 5px 0;
             overflow-y: auto;
@@ -207,10 +208,10 @@
         }
         .aix-embed-row-label {
             min-width: 0;
-            overflow: hidden;
             font-size: 14px;
-            text-overflow: ellipsis;
-            white-space: nowrap;
+            line-height: 1.4;
+            overflow-wrap: anywhere;
+            white-space: normal;
         }
         .aix-embed-status {
             margin-left: 4px;

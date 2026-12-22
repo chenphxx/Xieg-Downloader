@@ -511,6 +511,154 @@
         }
     }
 
+    function isVisibleElement(element)
+    {
+        if (!(element instanceof HTMLElement))
+        {
+            return false;
+        }
+        const style = getComputedStyle(element);
+        if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0)
+        {
+            return false;
+        }
+        const rect = element.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0;
+    }
+
+    function isRailCandidate(element, scopeRect)
+    {
+        if (!isVisibleElement(element) || element === document.body || element === document.documentElement)
+        {
+            return false;
+        }
+        const rect = element.getBoundingClientRect();
+        const interactiveCount = element.querySelectorAll("button, [role='button'], a, [tabindex], svg").length;
+        return rect.width >= 28 &&
+            rect.width <= 168 &&
+            rect.height >= 150 &&
+            rect.height <= 760 &&
+            rect.height > rect.width * 1.25 &&
+            rect.left >= scopeRect.left + scopeRect.width * 0.45 &&
+            interactiveCount >= 3;
+    }
+
+    /**
+     * 查找抖音播放器右侧的竖向操作栏
+     *
+     * 下载按钮优先挂在操作栏上方, 避免占用弹窗右上角关闭按钮的位置
+     *
+     * @param {HTMLElement} scope 播放器或弹窗容器
+     * @returns {HTMLElement|null} 操作栏元素
+     */
+    function findActionRail(scope)
+    {
+        const scopeRect = scope.getBoundingClientRect();
+        if (scopeRect.width <= 0 || scopeRect.height <= 0)
+        {
+            return null;
+        }
+
+        const textMarker = Array.from(scope.querySelectorAll("span, div, p")).find((element) =>
+        {
+            if (!isVisibleElement(element))
+            {
+                return false;
+            }
+            const text = element.textContent?.trim();
+            if (text !== "听抖音")
+            {
+                return false;
+            }
+            const rect = element.getBoundingClientRect();
+            return rect.left >= scopeRect.left + scopeRect.width * 0.45;
+        });
+
+        const attributeMarkers = Array.from(scope.querySelectorAll("[aria-label], [title], [data-e2e]")).filter((element) =>
+        {
+            if (!isVisibleElement(element))
+            {
+                return false;
+            }
+            const label = [
+                element.getAttribute("aria-label"),
+                element.getAttribute("title"),
+                element.getAttribute("data-e2e")
+            ].filter(Boolean).join(" ");
+            if (!/(听抖音|评论|收藏|分享|点赞|喜欢|更多)/.test(label))
+            {
+                return false;
+            }
+            const rect = element.getBoundingClientRect();
+            return rect.left >= scopeRect.left + scopeRect.width * 0.45 &&
+                rect.left <= scopeRect.left + scopeRect.width * 0.82;
+        }).slice(0, 12);
+
+        for (const marker of [textMarker, ...attributeMarkers].filter(Boolean))
+        {
+            let node = marker;
+            for (let depth = 0; depth < 9 && node?.parentElement && node !== scope; depth += 1)
+            {
+                node = node.parentElement;
+                if (node === document.body || node === document.documentElement)
+                {
+                    break;
+                }
+                if (isRailCandidate(node, scopeRect))
+                {
+                    return node;
+                }
+            }
+        }
+        return null;
+    }
+
+    function clamp(value, minimum, maximum)
+    {
+        return Math.min(Math.max(value, minimum), maximum);
+    }
+
+    /**
+     * 未找到右侧操作栏时, 将按钮放到播放器右侧中上部安全区
+     *
+     * @param {HTMLElement} container 播放器容器
+     * @returns {object} 绝对定位样式
+     */
+    function getDetailFallbackStyle(container)
+    {
+        const containerRect = container.getBoundingClientRect();
+        const videos = Array.from(container.querySelectorAll("video")).filter(isVisibleElement)
+            .map((video) => ({ video, rect: video.getBoundingClientRect() }))
+            .filter((entry) => entry.rect.width >= 160 && entry.rect.height >= 160)
+            .sort((a, b) => b.rect.width * b.rect.height - a.rect.width * a.rect.height);
+
+        if (videos.length && containerRect.width > 0 && containerRect.height > 0 &&
+            videos[0].rect.width < containerRect.width * 0.9)
+        {
+            const videoRect = videos[0].rect;
+            const gap = clamp(videoRect.width * 0.115, 44, 120);
+            const targetX = videoRect.right + gap;
+            const targetY = videoRect.top + clamp(videoRect.height * 0.3, 150, 290);
+            return {
+                position: "absolute",
+                top: `${clamp(targetY - containerRect.top - 20, 10, Math.max(10, containerRect.height - 50))}px`,
+                left: `${clamp(targetX - containerRect.left - 20, 10, Math.max(10, containerRect.width - 50))}px`,
+                width: "40px",
+                height: "40px",
+                zIndex: "100"
+            };
+        }
+        return {
+            position: "absolute",
+            top: "30%",
+            left: "67%",
+            transform: "translate(-50%, -50%)",
+            width: "40px",
+            height: "40px",
+            zIndex: "100"
+        };
+    }
+
     function extractForContainer(container)
     {
         const info = findAweme(container) || registryMatchesElement(container);
@@ -522,7 +670,7 @@
 
     function mountOnContainer(container, options)
     {
-        if (!container || container.querySelector('[data-aix-clone-platform="douyin"]'))
+        if (!container)
         {
             return;
         }
@@ -531,21 +679,58 @@
         {
             return;
         }
-        ensurePositioned(container, options.overflowVisible);
         const identity = first.info ? awemeId(first.info) : hashText((first.media[0].urls[0] || location.pathname) + options.type);
         const id = `dy-${options.type}-${identity}`;
-        core.api.mountButton({
+        const actionRail = options.preferActionRail ? findActionRail(container) : null;
+        const mountContainer = actionRail || container;
+        const placement = actionRail ? "action-rail" : "container";
+        let style;
+        if (actionRail)
+        {
+            ensurePositioned(actionRail, true);
+            style = {
+                position: "absolute",
+                top: "-58px",
+                left: "50%",
+                right: "auto",
+                transform: "translateX(-50%)",
+                width: "40px",
+                height: "40px",
+                zIndex: "1000"
+            };
+        }
+        else
+        {
+            ensurePositioned(container, options.overflowVisible);
+            style = typeof options.style === "function" ? options.style(container) : options.style;
+        }
+
+        const existing = container.querySelector(`[data-aix-clone-embed="${id}"]`);
+        if (existing && (existing.parentElement !== mountContainer || existing.dataset.aixClonePlacement !== placement))
+        {
+            core.api.removeButton(id);
+            if (existing.isConnected)
+            {
+                existing.remove();
+            }
+        }
+
+        const host = core.api.mountButton({
             id,
             type: options.type,
-            container,
+            container: mountContainer,
             hover: Boolean(options.hover),
             getItems: () =>
             {
                 const latest = extractForContainer(container);
                 return latest.media.length ? latest.media : first.media;
             },
-            style: options.style
+            style
         });
+        if (host)
+        {
+            host.dataset.aixClonePlacement = placement;
+        }
     }
 
     function scan()
@@ -561,15 +746,8 @@
             {
                 mountOnContainer(container, {
                     type: "detail",
-                    style:
-                    {
-                        position: "absolute",
-                        top: "20px",
-                        right: "20px",
-                        width: "40px",
-                        height: "40px",
-                        zIndex: "100"
-                    }
+                    preferActionRail: true,
+                    style: getDetailFallbackStyle
                 });
             });
             document.querySelectorAll(".vs-detail-contaier-wrap .leftContainer .YjczwbRZ").forEach((container) =>

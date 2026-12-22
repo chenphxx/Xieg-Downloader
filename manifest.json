@@ -1,7 +1,7 @@
 {
     "manifest_version": 3,
     "name": "Xieg-Downloader",
-    "version": "1.4.8",
+    "version": "1.4.5",
     "description": "独立实现的图片、视频、音频与文档资源嗅探下载器",
     "default_locale": "zh_CN",
     "icons":

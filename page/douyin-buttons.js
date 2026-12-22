@@ -682,39 +682,6 @@
             }
             scope = scope.parentElement;
         }
-        const anchorRect = element?.getBoundingClientRect();
-        if (anchorRect && anchorRect.width > 0 && anchorRect.height > 0)
-        {
-            const viewportRect =
-            {
-                left: 0,
-                top: 0,
-                right: innerWidth,
-                bottom: innerHeight,
-                width: innerWidth,
-                height: innerHeight
-            };
-            const candidates = Array.from(document.querySelectorAll(".positionBox > *"))
-                .filter((candidate) =>
-                {
-                    if (!isRailCandidate(candidate, viewportRect))
-                    {
-                        return false;
-                    }
-                    const rect = candidate.getBoundingClientRect();
-                    return rect.bottom > anchorRect.top && rect.top < anchorRect.bottom;
-                })
-                .sort((left, right) =>
-                {
-                    const leftRect = left.getBoundingClientRect();
-                    const rightRect = right.getBoundingClientRect();
-                    return rightRect.left - leftRect.left || rightRect.height - leftRect.height;
-                });
-            if (candidates.length)
-            {
-                return candidates[0];
-            }
-        }
         return null;
     }
 
@@ -1185,20 +1152,10 @@
             });
             document.querySelectorAll("video").forEach((video) =>
             {
-                if (!isMostlyInViewport(video) ||
-                    Array.from(overlayOwners.values()).some((owner) => owner?.contains?.(video)))
-                {
-                    return;
-                }
                 const container = video.closest(".video-detail-container, .dySwiperSlide, li, article, [data-e2e]") ||
                     video.parentElement?.parentElement;
                 if (!container || container.querySelector('[data-aix-clone-platform="douyin"]') ||
                     Array.from(overlayOwners.values()).includes(container))
-                {
-                    return;
-                }
-                const rect = video.getBoundingClientRect();
-                if (rect.width < 180 || rect.height < 180)
                 {
                     return;
                 }
@@ -1226,14 +1183,10 @@
 
     const scheduleScan = core.api.debounce(scan, 220);
 
-    const registration =
-    {
+    core.register({
         platform: PLATFORM,
         start(api, addCleanup)
         {
-            clearInterval(scanTimer);
-            observer?.disconnect();
-            stopApiObserver?.();
             scan();
             scanTimer = setInterval(scan, 1900);
             observer = new MutationObserver(scheduleScan);
@@ -1281,11 +1234,5 @@
             overlayLayer?.remove();
             overlayLayer = null;
         }
-    };
-
-    // 旧版公共核心不会重启已运行的注册项, 此时由新脚本直接接管热更新后的扫描
-    if (!core.register(registration))
-    {
-        registration.start(core.api, () => {});
-    }
+    });
 })();

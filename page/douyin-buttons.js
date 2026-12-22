@@ -15,7 +15,9 @@
     const PLATFORM = "douyin";
     const registry = new Map();
     const modifiedPositions = new Map();
+    const overlayOwners = new Map();
     let overlayLayer = null;
+    let lastPageUrl = location.href;
     let observer = null;
     let scanTimer = null;
     let scanning = false;
@@ -804,6 +806,153 @@
         if (host)
         {
             host.dataset.aixClonePlacement = placement;
+            if (placement === "overlay-safe")
+            {
+                overlayOwners.set(id, container);
+            }
+            else
+            {
+                overlayOwners.delete(id);
+            }
+        }
+    }
+
+    function textNodeVisible(node)
+    {
+        const element = node?.parentElement;
+        return element && isVisibleElement(element);
+    }
+
+    function elementLooksSelected(element)
+    {
+        let node = element;
+        for (let depth = 0; depth < 4 && node; depth += 1)
+        {
+            if (node.getAttribute?.("aria-selected") === "true" ||
+                ["active", "selected", "checked"].includes(node.getAttribute?.("data-state")) ||
+                /\b(active|selected|checked)\b/i.test(typeof node.className === "string" ? node.className : ""))
+            {
+                return true;
+            }
+            const color = getComputedStyle(node).color || "";
+            const match = color.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/i);
+            if (match)
+            {
+                const alpha = match[4] === undefined ? 1 : Number(match[4]);
+                if (alpha >= 0.8 && Number(match[1]) >= 205 && Number(match[2]) >= 205 && Number(match[3]) >= 205)
+                {
+                    return true;
+                }
+            }
+            node = node.parentElement;
+        }
+        return false;
+    }
+
+    function hasVisibleText(predicate)
+    {
+        if (!document.body)
+        {
+            return false;
+        }
+        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+        let node = walker.nextNode();
+        while (node)
+        {
+            const text = node.nodeValue.replace(/\s+/g, "");
+            if (text && predicate(text) && textNodeVisible(node))
+            {
+                return node.parentElement;
+            }
+            node = walker.nextNode();
+        }
+        return null;
+    }
+
+    /**
+     * 判断当前右侧面板是否已切换到作者作品列表
+     *
+     * @returns {boolean} 作者作品面板是否激活
+     */
+    function isAuthorWorksPanelActive()
+    {
+        const worksLabel = hasVisibleText((text) => text === "TA的作品" || text === "TA作品");
+        if (!worksLabel)
+        {
+            return false;
+        }
+        const commentsVisible = Boolean(hasVisibleText((text) =>
+            text.includes("全部评论") || text.includes("留下你的精彩评论")));
+        if (commentsVisible)
+        {
+            return false;
+        }
+        let thumbnailCount = 0;
+        const rightBoundary = innerWidth * 0.65;
+        for (const image of document.querySelectorAll("img"))
+        {
+            if (!isVisibleElement(image))
+            {
+                continue;
+            }
+            const rect = image.getBoundingClientRect();
+            if (rect.left >= rightBoundary && rect.width >= 70 && rect.height >= 90)
+            {
+                thumbnailCount += 1;
+                if (thumbnailCount >= 3)
+                {
+                    break;
+                }
+            }
+        }
+        return elementLooksSelected(worksLabel) || thumbnailCount >= 3;
+    }
+
+    function clearDouyinButtons(all)
+    {
+        for (const host of Array.from(document.querySelectorAll('[data-aix-clone-platform="douyin"]')))
+        {
+            const placement = host.dataset.aixClonePlacement;
+            if (!all && placement !== "overlay-safe" && placement !== "action-rail")
+            {
+                continue;
+            }
+            const id = host.dataset.aixCloneEmbed;
+            if (id)
+            {
+                core.api.removeButton(id);
+            }
+            if (host.isConnected)
+            {
+                host.remove();
+            }
+            overlayOwners.delete(id);
+        }
+        if (overlayLayer && !overlayLayer.querySelector("[data-aix-clone-embed]"))
+        {
+            overlayLayer.remove();
+            overlayLayer = null;
+        }
+    }
+
+    function pruneDetachedOverlayButtons()
+    {
+        if (!overlayLayer)
+        {
+            return;
+        }
+        for (const [id, owner] of Array.from(overlayOwners.entries()))
+        {
+            if (!owner?.isConnected || !isVisibleElement(owner))
+            {
+                core.api.removeButton(id);
+                overlayOwners.delete(id);
+            }
+        }
+        if (!overlayLayer.querySelector("[data-aix-clone-embed]"))
+        {
+            overlayLayer.remove();
+            overlayLayer = null;
         }
     }
 
@@ -816,6 +965,20 @@
         scanning = true;
         try
         {
+            if (lastPageUrl !== location.href)
+            {
+                lastPageUrl = location.href;
+                core.api.clearButtons();
+                overlayOwners.clear();
+                overlayLayer?.remove();
+                overlayLayer = null;
+            }
+            pruneDetachedOverlayButtons();
+            if (isAuthorWorksPanelActive())
+            {
+                clearDouyinButtons(false);
+                return;
+            }
             document.querySelectorAll(".video-detail-container").forEach((container) =>
             {
                 mountOnContainer(container, {
@@ -969,6 +1132,7 @@
                 }
             }
             modifiedPositions.clear();
+            overlayOwners.clear();
             core.api.clearButtons();
             overlayLayer?.remove();
             overlayLayer = null;

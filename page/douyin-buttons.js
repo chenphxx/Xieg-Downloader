@@ -851,6 +851,7 @@
                 const latest = extractForContainer(container);
                 return latest.media.length ? latest.media : first.media;
             },
+            getCurrentImageIndex: (item) => core.api.findCurrentImageIndex(item?.urls, container),
             style
         });
         if (host)

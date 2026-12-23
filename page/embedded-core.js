@@ -80,6 +80,11 @@
                 <circle cx="12" cy="12" r="10" fill="#f56c6c"/>
                 <path d="m15 9-6 6M9 9l6 6" stroke="#fff" stroke-width="2.5" stroke-linecap="round"/>
             </svg>
+        `,
+        choose: `
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true">
+                <path d="m9 5 7 7-7 7" stroke="#409eff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
         `
     };
 
@@ -271,6 +276,157 @@
             padding: 20px 16px;
             color: #999999;
             text-align: center;
+        }
+        .aix-embed-selector-head {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            padding: 6px 10px 6px 6px;
+            border-bottom: 1px solid #eef1ee;
+        }
+        .aix-embed-selector-back {
+            padding: 5px 7px;
+            border: 0;
+            border-radius: 6px;
+            background: transparent;
+            color: #5f6d62;
+            font: inherit;
+            font-size: 12px;
+            cursor: pointer;
+        }
+        .aix-embed-selector-back:hover,
+        .aix-embed-selector-back:focus-visible {
+            outline: none;
+            background: #f0f5f1;
+            color: #2f6d42;
+        }
+        .aix-embed-selector-title {
+            color: #56645a;
+            font-size: 12px;
+            font-weight: 600;
+        }
+        .aix-embed-image-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 82px);
+            gap: 8px;
+            padding: 11px 12px;
+        }
+        .aix-embed-image-option {
+            position: relative;
+            width: 82px;
+            height: 82px;
+            padding: 0;
+            overflow: hidden;
+            border: 2px solid transparent;
+            border-radius: 8px;
+            background: #edf2ee;
+            cursor: pointer;
+            transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+        }
+        .aix-embed-image-option:hover,
+        .aix-embed-image-option:focus-visible {
+            outline: none;
+            transform: translateY(-1px);
+            box-shadow: 0 3px 10px rgba(25, 63, 35, 0.16);
+        }
+        .aix-embed-image-option.is-selected {
+            border-color: #409eff;
+            box-shadow: 0 0 0 2px rgba(64, 158, 255, 0.18);
+        }
+        .aix-embed-image-option img {
+            display: block;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            pointer-events: none;
+        }
+        .aix-embed-image-option.is-broken img {
+            display: none;
+        }
+        .aix-embed-image-option.is-broken::before {
+            content: "图片加载失败";
+            position: absolute;
+            inset: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 8px;
+            color: #7d8c81;
+            font-size: 11px;
+            line-height: 1.3;
+            text-align: center;
+        }
+        .aix-embed-image-index {
+            position: absolute;
+            left: 5px;
+            bottom: 5px;
+            min-width: 19px;
+            padding: 1px 5px;
+            border-radius: 9px;
+            background: rgba(24, 33, 26, 0.72);
+            color: #ffffff;
+            font-size: 10px;
+            line-height: 16px;
+            text-align: center;
+            pointer-events: none;
+        }
+        .aix-embed-image-check {
+            position: absolute;
+            top: 5px;
+            right: 5px;
+            width: 20px;
+            height: 20px;
+            border: 1px solid rgba(255, 255, 255, 0.9);
+            border-radius: 50%;
+            background: rgba(28, 39, 31, 0.42);
+            box-shadow: 0 1px 4px rgba(0, 0, 0, 0.22);
+            pointer-events: none;
+        }
+        .aix-embed-image-option.is-selected .aix-embed-image-check {
+            border-color: #409eff;
+            background: #409eff;
+        }
+        .aix-embed-image-option.is-selected .aix-embed-image-check::after {
+            content: "";
+            position: absolute;
+            left: 6px;
+            top: 3px;
+            width: 5px;
+            height: 9px;
+            border: solid #ffffff;
+            border-width: 0 2px 2px 0;
+            transform: rotate(45deg);
+        }
+        .aix-embed-selector-foot {
+            position: sticky;
+            bottom: -5px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 9px 12px;
+            border-top: 1px solid #eef1ee;
+            background: rgba(255, 255, 255, 0.97);
+        }
+        .aix-embed-selector-count {
+            color: #758278;
+            font-size: 12px;
+        }
+        .aix-embed-selector-download {
+            min-height: 31px;
+            padding: 5px 11px;
+            border: 0;
+            border-radius: 6px;
+            background: #409eff;
+            color: #ffffff;
+            font: inherit;
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+        .aix-embed-selector-download:disabled {
+            background: #c5d9eb;
+            cursor: default;
         }
         .aix-embed-spinner {
             animation: aix-embed-rotate 0.9s linear infinite;
@@ -570,6 +726,226 @@
         return item.format.toUpperCase();
     }
 
+    function isImageCollection(item)
+    {
+        return Boolean(item && (item.type === "image" || item.type === "multi") && item.urls.length > 1);
+    }
+
+    function imageUrlKeys(value)
+    {
+        const raw = String(value || "").trim().replace(/^\/\//, "https://");
+        if (!raw)
+        {
+            return null;
+        }
+        if (/^data:/i.test(raw))
+        {
+            return {
+                full: raw,
+                pathname: ""
+            };
+        }
+        try
+        {
+            const parsed = new URL(raw, location.href);
+            return {
+                full: `${parsed.origin}${parsed.pathname}`,
+                pathname: parsed.pathname
+            };
+        }
+        catch (error)
+        {
+            return {
+                full: raw.split(/[?#]/)[0],
+                pathname: ""
+            };
+        }
+    }
+
+    function getVisibleArea(element)
+    {
+        if (!(element instanceof Element))
+        {
+            return 0;
+        }
+        const rect = element.getBoundingClientRect();
+        const width = Math.max(0, Math.min(rect.right, innerWidth) - Math.max(rect.left, 0));
+        const height = Math.max(0, Math.min(rect.bottom, innerHeight) - Math.max(rect.top, 0));
+        if (width <= 0 || height <= 0)
+        {
+            return 0;
+        }
+        const style = getComputedStyle(element);
+        if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0)
+        {
+            return 0;
+        }
+        if (typeof element.checkVisibility === "function" &&
+            !element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }))
+        {
+            return 0;
+        }
+        return width * height;
+    }
+
+    function extractBackgroundUrls(value)
+    {
+        const result = [];
+        const pattern = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)/gi;
+        let match;
+        while ((match = pattern.exec(String(value || ""))))
+        {
+            const url = (match[1] || match[2] || match[3] || "").trim();
+            if (url)
+            {
+                result.push(url);
+            }
+        }
+        return result;
+    }
+
+    /**
+     * 在页面中查找当前可见图片位于图片集合中的序号
+     *
+     * @param {string[]} urls 图片地址集合
+     * @param {Document|Element} scope 搜索范围
+     * @returns {number} 从 0 开始的序号, 未识别时返回 -1
+     */
+    function findCurrentImageIndex(urls, scope = document)
+    {
+        const normalized = normalizeUrls(urls);
+        if (!normalized.length || !scope?.querySelectorAll)
+        {
+            return -1;
+        }
+        const exactMatches = new Map();
+        const pathnameMatches = new Map();
+        normalized.forEach((url, index) =>
+        {
+            const keys = imageUrlKeys(url);
+            if (!keys)
+            {
+                return;
+            }
+            if (!exactMatches.has(keys.full))
+            {
+                exactMatches.set(keys.full, index);
+            }
+            if (keys.pathname)
+            {
+                pathnameMatches.set(keys.pathname, pathnameMatches.has(keys.pathname) ? -1 : index);
+            }
+        });
+        const matchIndex = (url) =>
+        {
+            const keys = imageUrlKeys(url);
+            if (!keys)
+            {
+                return -1;
+            }
+            if (exactMatches.has(keys.full))
+            {
+                return exactMatches.get(keys.full);
+            }
+            return keys.pathname ? pathnameMatches.get(keys.pathname) ?? -1 : -1;
+        };
+        let bestIndex = -1;
+        let bestArea = 0;
+        const consider = (url, element) =>
+        {
+            const index = matchIndex(url);
+            const area = getVisibleArea(element);
+            if (index >= 0 && area > bestArea)
+            {
+                bestIndex = index;
+                bestArea = area;
+            }
+        };
+        for (const image of scopedQueryAll(scope, "img"))
+        {
+            consider(image.currentSrc || image.src, image);
+        }
+        const backgroundElements = Array.from(scopedQueryAll(scope,
+            '[style*="background"], .hiddenImgbackgroundPlugin')).slice(0, 500);
+        for (const element of backgroundElements)
+        {
+            const value = element.style?.backgroundImage || getComputedStyle(element).backgroundImage;
+            for (const url of extractBackgroundUrls(value))
+            {
+                consider(url, element);
+            }
+        }
+        if (bestIndex >= 0)
+        {
+            return bestIndex;
+        }
+        const markers = Array.from(scopedQueryAll(scope,
+            '[aria-current="true"], [aria-selected="true"], [data-state="active"], .active, .is-active, .selected, .swiper-pagination-bullet-active'))
+            .slice(0, 100);
+        for (const marker of markers)
+        {
+            const descriptor = [
+                typeof marker.className === "string" ? marker.className : "",
+                typeof marker.parentElement?.className === "string" ? marker.parentElement.className : "",
+                marker.getAttribute("role") || ""
+            ].join(" ");
+            const siblings = marker.parentElement ? Array.from(marker.parentElement.children) : [];
+            if (siblings.length === normalized.length &&
+                /(bullet|dot|indicator|pagination|slide|swiper|carousel|image)/i.test(descriptor))
+            {
+                return siblings.indexOf(marker);
+            }
+        }
+        return -1;
+    }
+
+    function scopedQueryAll(scope, selector)
+    {
+        const elements = Array.from(scope.querySelectorAll(selector));
+        if (scope instanceof Element && scope.matches(selector))
+        {
+            elements.unshift(scope);
+        }
+        return elements;
+    }
+
+    function createImageDownloadItem(item, urls, suffix)
+    {
+        const normalized = normalizeUrls(urls);
+        const base = String(item.filename || document.title || state.platform || "images")
+            .replace(/_(?:Images|Image(?:_\d+)?|Selected(?:_\d+)?)$/i, "");
+        return {
+            ...item,
+            type: "image",
+            urls: normalized,
+            multi: normalized.length > 1,
+            format: urlExtension(normalized[0]) || item.format || "jpg",
+            filename: `${base}_${suffix}`,
+            customName: ""
+        };
+    }
+
+    async function resolveCurrentImageIndex(control, item)
+    {
+        let index = -1;
+        try
+        {
+            if (typeof control.getCurrentImageIndex === "function")
+            {
+                index = await control.getCurrentImageIndex(item);
+            }
+        }
+        catch (error)
+        {
+            index = -1;
+        }
+        if (!Number.isInteger(index) || index < 0 || index >= item.urls.length)
+        {
+            index = findCurrentImageIndex(item.urls);
+        }
+        return index;
+    }
+
     function showToast(text, type = "info", duration = 3000)
     {
         if (!state.toastHost)
@@ -651,9 +1027,227 @@
         });
     }
 
-    function populatePanel(control, panel)
+    function createPanelRow(labelText, iconMarkup, statusMarkup)
+    {
+        const row = document.createElement("button");
+        row.type = "button";
+        row.className = "aix-embed-row";
+        row.setAttribute("role", "menuitem");
+
+        const main = document.createElement("span");
+        main.className = "aix-embed-row-main";
+        const typeIcon = document.createElement("span");
+        typeIcon.className = "aix-embed-type-icon";
+        typeIcon.innerHTML = iconMarkup;
+        const label = document.createElement("span");
+        label.className = "aix-embed-row-label";
+        label.textContent = labelText;
+        main.append(typeIcon, label);
+
+        const status = document.createElement("span");
+        status.className = "aix-embed-status";
+        status.innerHTML = statusMarkup;
+        row.append(main, status);
+        return { row, status };
+    }
+
+    async function runRowDownload(row, status, itemOrResolver)
+    {
+        if (row.classList.contains("is-busy"))
+        {
+            return;
+        }
+        row.classList.add("is-busy");
+        status.innerHTML = STATUS_ICONS.loading;
+        let success = false;
+        try
+        {
+            const item = typeof itemOrResolver === "function" ? await itemOrResolver() : itemOrResolver;
+            if (!item)
+            {
+                throw new Error("未找到可下载的图片");
+            }
+            const response = await requestDownload(item);
+            success = Boolean(response?.ok);
+            if (!success)
+            {
+                throw new Error(response?.error || "下载失败");
+            }
+            status.innerHTML = STATUS_ICONS.success;
+            showToast("已添加到下载", "success", 1800);
+        }
+        catch (error)
+        {
+            status.innerHTML = STATUS_ICONS.error;
+            showToast(error.message || "下载失败", "error", 3200);
+        }
+        finally
+        {
+            setTimeout(() =>
+            {
+                if (status.isConnected)
+                {
+                    row.classList.remove("is-busy");
+                    status.innerHTML = success ? STATUS_ICONS.download : STATUS_ICONS.error;
+                    if (!success)
+                    {
+                        setTimeout(() =>
+                        {
+                            if (status.isConnected && !row.classList.contains("is-busy"))
+                            {
+                                status.innerHTML = STATUS_ICONS.download;
+                            }
+                        }, 1800);
+                    }
+                }
+            }, 1600);
+        }
+    }
+
+    function populateImageSelector(control, panel, host, item)
     {
         panel.innerHTML = "";
+        panel.classList.add("is-image-selector");
+        const selected = new Set();
+
+        const head = document.createElement("div");
+        head.className = "aix-embed-selector-head";
+        const back = document.createElement("button");
+        back.type = "button";
+        back.className = "aix-embed-selector-back";
+        back.textContent = "‹ 返回";
+        const title = document.createElement("span");
+        title.className = "aix-embed-selector-title";
+        title.textContent = `选择图片 (${item.urls.length})`;
+        head.append(back, title);
+
+        const grid = document.createElement("div");
+        grid.className = "aix-embed-image-grid";
+        const options = [];
+        item.urls.forEach((url, index) =>
+        {
+            const option = document.createElement("button");
+            option.type = "button";
+            option.className = "aix-embed-image-option";
+            option.setAttribute("aria-pressed", "false");
+            option.setAttribute("aria-label", `选择第 ${index + 1} 张图片`);
+            const image = document.createElement("img");
+            image.src = url;
+            image.alt = "";
+            image.loading = "lazy";
+            image.draggable = false;
+            image.addEventListener("error", () => option.classList.add("is-broken"));
+            const number = document.createElement("span");
+            number.className = "aix-embed-image-index";
+            number.textContent = String(index + 1);
+            const check = document.createElement("span");
+            check.className = "aix-embed-image-check";
+            option.append(image, number, check);
+            option.addEventListener("click", (event) =>
+            {
+                event.preventDefault();
+                event.stopPropagation();
+                if (selected.has(index))
+                {
+                    selected.delete(index);
+                    option.classList.remove("is-selected");
+                    option.setAttribute("aria-pressed", "false");
+                }
+                else
+                {
+                    selected.add(index);
+                    option.classList.add("is-selected");
+                    option.setAttribute("aria-pressed", "true");
+                }
+                updateControls();
+            });
+            options.push(option);
+            grid.appendChild(option);
+        });
+
+        const foot = document.createElement("div");
+        foot.className = "aix-embed-selector-foot";
+        const toggleAll = document.createElement("button");
+        toggleAll.type = "button";
+        toggleAll.className = "aix-embed-selector-back";
+        const count = document.createElement("span");
+        count.className = "aix-embed-selector-count";
+        const download = document.createElement("button");
+        download.type = "button";
+        download.className = "aix-embed-selector-download";
+        download.textContent = "下载所选";
+        foot.append(toggleAll, count, download);
+        let busy = false;
+        const updateControls = () =>
+        {
+            const allSelected = selected.size === item.urls.length;
+            toggleAll.textContent = allSelected ? "取消全选" : "全选";
+            count.textContent = `已选 ${selected.size}/${item.urls.length}`;
+            download.disabled = busy || selected.size === 0;
+            download.textContent = busy ? "正在添加…" : "下载所选";
+        };
+        back.addEventListener("click", (event) =>
+        {
+            event.preventDefault();
+            event.stopPropagation();
+            populatePanel(control, panel, host);
+            positionPanel(host, panel);
+        });
+        toggleAll.addEventListener("click", (event) =>
+        {
+            event.preventDefault();
+            event.stopPropagation();
+            const selectAll = selected.size !== item.urls.length;
+            selected.clear();
+            options.forEach((option, index) =>
+            {
+                option.classList.toggle("is-selected", selectAll);
+                option.setAttribute("aria-pressed", String(selectAll));
+                if (selectAll)
+                {
+                    selected.add(index);
+                }
+            });
+            updateControls();
+        });
+        download.addEventListener("click", async (event) =>
+        {
+            event.preventDefault();
+            event.stopPropagation();
+            if (busy || !selected.size)
+            {
+                return;
+            }
+            busy = true;
+            updateControls();
+            const urls = Array.from(selected).sort((a, b) => a - b).map((index) => item.urls[index]);
+            try
+            {
+                const response = await requestDownload(createImageDownloadItem(item, urls, "Selected"));
+                if (!response?.ok)
+                {
+                    throw new Error(response?.error || "下载失败");
+                }
+                showToast(`已添加 ${urls.length} 张图片`, "success", 1800);
+            }
+            catch (error)
+            {
+                showToast(error.message || "下载失败", "error", 3200);
+            }
+            finally
+            {
+                busy = false;
+                updateControls();
+            }
+        });
+        panel.append(head, grid, foot);
+        updateControls();
+    }
+
+    function populatePanel(control, panel, host)
+    {
+        panel.innerHTML = "";
+        panel.classList.remove("is-image-selector");
         const title = document.createElement("div");
         title.className = "aix-embed-panel-title";
         title.textContent = "下载选项";
@@ -680,76 +1274,80 @@
 
         for (const item of items)
         {
-            const row = document.createElement("button");
-            row.type = "button";
-            row.className = "aix-embed-row";
-            row.setAttribute("role", "menuitem");
-
-            const main = document.createElement("span");
-            main.className = "aix-embed-row-main";
-            const typeIcon = document.createElement("span");
-            typeIcon.className = "aix-embed-type-icon";
-            typeIcon.innerHTML = TYPE_ICONS[item.type] || TYPE_ICONS.file;
-            const label = document.createElement("span");
-            label.className = "aix-embed-row-label";
-            label.textContent = itemLabel(item);
-            main.append(typeIcon, label);
-
-            const status = document.createElement("span");
-            status.className = "aix-embed-status";
-            status.innerHTML = STATUS_ICONS.download;
-            row.append(main, status);
-            row.addEventListener("click", async (event) =>
+            const downloadRow = createPanelRow(
+                itemLabel(item),
+                TYPE_ICONS[item.type] || TYPE_ICONS.file,
+                STATUS_ICONS.download
+            );
+            downloadRow.row.addEventListener("click", (event) =>
             {
                 event.preventDefault();
                 event.stopPropagation();
-                if (row.classList.contains("is-busy"))
-                {
-                    return;
-                }
-                row.classList.add("is-busy");
-                status.innerHTML = STATUS_ICONS.loading;
-                let success = false;
-                try
-                {
-                    const response = await requestDownload(item);
-                    success = Boolean(response?.ok);
-                    if (!success)
-                    {
-                        throw new Error(response?.error || "下载失败");
-                    }
-                    status.innerHTML = STATUS_ICONS.success;
-                    showToast("已添加到下载", "success", 1800);
-                }
-                catch (error)
-                {
-                    status.innerHTML = STATUS_ICONS.error;
-                    showToast(error.message || "下载失败", "error", 3200);
-                }
-                finally
-                {
-                    setTimeout(() =>
-                    {
-                        if (status.isConnected)
-                        {
-                            row.classList.remove("is-busy");
-                            status.innerHTML = success ? STATUS_ICONS.download : STATUS_ICONS.error;
-                            if (!success)
-                            {
-                                setTimeout(() =>
-                                {
-                                    if (status.isConnected && !row.classList.contains("is-busy"))
-                                    {
-                                        status.innerHTML = STATUS_ICONS.download;
-                                    }
-                                }, 1800);
-                            }
-                        }
-                    }, 1600);
-                }
+                runRowDownload(downloadRow.row, downloadRow.status, item);
             });
-            panel.appendChild(row);
+            panel.appendChild(downloadRow.row);
+
+            if (!isImageCollection(item))
+            {
+                continue;
+            }
+            const selectRow = createPanelRow("选择图片", TYPE_ICONS.image, STATUS_ICONS.choose);
+            selectRow.row.dataset.action = "select-images";
+            selectRow.row.addEventListener("click", (event) =>
+            {
+                event.preventDefault();
+                event.stopPropagation();
+                populateImageSelector(control, panel, host, item);
+                positionPanel(host, panel);
+            });
+            panel.appendChild(selectRow.row);
+
+            const currentRow = createPanelRow("当前图片", TYPE_ICONS.image, STATUS_ICONS.download);
+            currentRow.row.dataset.action = "current-image";
+            currentRow.row.addEventListener("click", (event) =>
+            {
+                event.preventDefault();
+                event.stopPropagation();
+                runRowDownload(currentRow.row, currentRow.status, async () =>
+                {
+                    const index = await resolveCurrentImageIndex(control, item);
+                    if (index < 0)
+                    {
+                        throw new Error("未识别到当前图片, 请使用“选择图片”");
+                    }
+                    return createImageDownloadItem(item, [item.urls[index]], `Image_${index + 1}`);
+                });
+            });
+            panel.appendChild(currentRow.row);
         }
+    }
+
+    function positionPanel(host, panel)
+    {
+        const hostRect = host.getBoundingClientRect();
+        if (!panel.matches(":popover-open"))
+        {
+            panel.classList.remove("to-left", "to-right");
+            panel.classList.add(hostRect.left < 280 ? "to-right" : "to-left");
+            return;
+        }
+        const panelRect = panel.getBoundingClientRect();
+        let left = hostRect.left - panelRect.width - 10;
+        if (left < 8)
+        {
+            left = hostRect.right + 10;
+        }
+        left = Math.min(Math.max(8, left), Math.max(8, innerWidth - panelRect.width - 8));
+        let top = hostRect.top;
+        if (top + panelRect.height > innerHeight - 8)
+        {
+            top = innerHeight - panelRect.height - 8;
+        }
+        top = Math.max(8, top);
+        panel.style.left = `${Math.round(left)}px`;
+        panel.style.top = `${Math.round(top)}px`;
+        panel.style.right = "auto";
+        panel.style.bottom = "auto";
     }
 
     function togglePanel(control, host, trigger, panel)
@@ -760,8 +1358,6 @@
             return;
         }
         closePanel();
-        populatePanel(control, panel);
-        const hostRect = host.getBoundingClientRect();
         let openedAsPopover = false;
         if (typeof panel.showPopover === "function")
         {
@@ -770,23 +1366,6 @@
                 panel.setAttribute("popover", "manual");
                 panel.hidden = false;
                 panel.showPopover();
-                const panelRect = panel.getBoundingClientRect();
-                let left = hostRect.left - panelRect.width - 10;
-                if (left < 8)
-                {
-                    left = hostRect.right + 10;
-                }
-                left = Math.min(Math.max(8, left), Math.max(8, innerWidth - panelRect.width - 8));
-                let top = hostRect.top;
-                if (top + panelRect.height > innerHeight - 8)
-                {
-                    top = innerHeight - panelRect.height - 8;
-                }
-                top = Math.max(8, top);
-                panel.style.left = `${Math.round(left)}px`;
-                panel.style.top = `${Math.round(top)}px`;
-                panel.style.right = "auto";
-                panel.style.bottom = "auto";
                 openedAsPopover = panel.matches(":popover-open");
             }
             catch (error)
@@ -794,12 +1373,14 @@
                 openedAsPopover = false;
             }
         }
+        panel.hidden = false;
+        populatePanel(control, panel, host);
+        positionPanel(host, panel);
         if (!openedAsPopover)
         {
             panel.classList.remove("to-left", "to-right");
-            panel.classList.add(hostRect.left < 280 ? "to-right" : "to-left");
+            panel.classList.add(host.getBoundingClientRect().left < 280 ? "to-right" : "to-left");
         }
-        panel.hidden = false;
         state.activePanel = panel;
         state.activeHost = host;
         state.outsideListener = (event) =>
@@ -865,6 +1446,9 @@
         if (existing?.host.isConnected)
         {
             existing.getItems = typeof options.getItems === "function" ? options.getItems : () => options.items || [];
+            existing.getCurrentImageIndex = typeof options.getCurrentImageIndex === "function"
+                ? options.getCurrentImageIndex
+                : null;
             existing.items = options.items || [];
             return existing.host;
         }
@@ -905,6 +1489,7 @@
             container: options.container,
             items: options.items || [],
             getItems: typeof options.getItems === "function" ? options.getItems : () => options.items || [],
+            getCurrentImageIndex: typeof options.getCurrentImageIndex === "function" ? options.getCurrentImageIndex : null,
             type: options.type || "default"
         };
 
@@ -1282,6 +1867,7 @@
         truncateText,
         urlExtension,
         normalizeItems,
+        findCurrentImageIndex,
         requestDownload
     };
 

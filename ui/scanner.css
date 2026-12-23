@@ -872,6 +872,7 @@ button:disabled {
 }
 
 .aix-media-icon {
+    position: relative;
     display: flex;
     width: 58px;
     height: 58px;
@@ -884,10 +885,61 @@ button:disabled {
     color: #9db3a2;
 }
 
-.aix-media-icon img {
+.aix-media-icon img,
+.aix-media-icon video {
+    position: absolute;
+    inset: 0;
     width: 100%;
     height: 100%;
     object-fit: cover;
+}
+
+.aix-media-icon video {
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.15s ease;
+}
+
+.aix-media-icon video.is-ready {
+    opacity: 1;
+}
+
+.aix-media-icon-videos {
+    background: #202720;
+    color: #a8b9aa;
+}
+
+.aix-media-video-fallback {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.aix-media-video-badge {
+    position: absolute;
+    right: 4px;
+    bottom: 4px;
+    width: 18px;
+    height: 18px;
+    border: 1px solid rgba(255, 255, 255, 0.75);
+    border-radius: 50%;
+    background: rgba(18, 25, 20, 0.7);
+    pointer-events: none;
+}
+
+.aix-media-video-badge::after {
+    content: "";
+    position: absolute;
+    left: 7px;
+    top: 4px;
+    border-top: 4px solid transparent;
+    border-bottom: 4px solid transparent;
+    border-left: 6px solid #ffffff;
+}
+
+.aix-media-icon.is-preview-broken img,
+.aix-media-icon.is-preview-broken video {
+    display: none;
 }
 
 .aix-media-icon-audios {

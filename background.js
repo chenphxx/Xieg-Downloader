@@ -1458,12 +1458,19 @@ async function handleMessage(message, sender)
             {
                 return { ok: false };
             }
-            const categorized = classifyResource(message.url, "", "images");
+            const category = ["images", "videos", "audios", "files"].includes(message.category)
+                ? message.category
+                : "images";
+            const categorized = classifyResource(message.url, message.mime || "", category);
+            const ext = String(message.ext || categorized?.ext || getExtension(message.url) || (category === "videos" ? "mp4" : "bin"))
+                .replace(/^\./, "")
+                .toLowerCase();
             const result = await createDownload({
                 url: message.url,
-                ext: categorized?.ext || getExtension(message.url) || "bin",
-                format: categorized?.format || "",
-                category: categorized?.category || "images",
+                ext,
+                format: categorized?.format || ext.toUpperCase(),
+                category: categorized?.category || category,
+                mime: message.mime || "",
                 clientId: "drag"
             }, {
                 template: message.template || "",

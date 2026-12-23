@@ -639,9 +639,14 @@ function renderMediaRow(state, item)
     let visual = "";
     if (item.category === "videos")
     {
-        visual = item.poster
+        const preview = item.poster
             ? `<img src="${escapeHtml(item.poster)}" alt="" loading="lazy">`
-            : icon("video", 28);
+            : `<video class="aix-media-video-preview" src="${escapeHtml(item.url)}" muted preload="metadata" playsinline aria-hidden="true"></video>`;
+        visual = `
+            <span class="aix-media-video-fallback">${icon("video", 28)}</span>
+            ${preview}
+            <span class="aix-media-video-badge" aria-hidden="true"></span>
+        `;
     }
     else if (item.category === "audios")
     {
@@ -2094,6 +2099,42 @@ export async function mountScanner(options)
         if (event.target instanceof HTMLImageElement && event.target.closest(".aix-card-media"))
         {
             event.target.closest(".aix-card-media").classList.add("is-broken");
+        }
+        if ((event.target instanceof HTMLImageElement || event.target instanceof HTMLVideoElement) &&
+            event.target.closest(".aix-media-icon-videos"))
+        {
+            event.target.closest(".aix-media-icon-videos").classList.add("is-preview-broken");
+        }
+    }, true);
+
+    container.addEventListener("loadedmetadata", (event) =>
+    {
+        const video = event.target;
+        if (!(video instanceof HTMLVideoElement) || !video.classList.contains("aix-media-video-preview") ||
+            video.dataset.previewSeeked === "1")
+        {
+            return;
+        }
+        video.dataset.previewSeeked = "1";
+        const previewTime = Number.isFinite(video.duration) && video.duration > 0
+            ? Math.min(0.1, video.duration / 2)
+            : 0.1;
+        try
+        {
+            video.currentTime = previewTime;
+        }
+        catch (error)
+        {
+            // 部分流媒体地址不允许跳转，保留浏览器默认首帧
+        }
+    }, true);
+
+    container.addEventListener("loadeddata", (event) =>
+    {
+        if (event.target instanceof HTMLVideoElement &&
+            event.target.classList.contains("aix-media-video-preview"))
+        {
+            event.target.classList.add("is-ready");
         }
     }, true);
 

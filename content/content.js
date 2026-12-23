@@ -39,6 +39,9 @@
     let settings = { ...DEFAULT_SETTINGS };
     let dropPanel = null;
     let draggedResource = null;
+    let armedVideo = null;
+    let armedDragSurface = null;
+    let armedDragSurfaceWasDraggable = false;
     let hidePanelTimer = null;
     let boxSelectCleanup = null;
 
@@ -687,7 +690,7 @@
                 </div>
                 <div>
                     <div class="aix-clone-drop-title">拖拽到此处完成下载</div>
-                    <div class="aix-clone-drop-desc">图片将完成下载</div>
+                    <div class="aix-clone-drop-desc">图片或视频将完成下载</div>
                 </div>
             </div>
             <div class="aix-clone-drop-brand">AIX智能下载器</div>
@@ -750,6 +753,115 @@
         }
     }
 
+    function releaseArmedVideo()
+    {
+        if (!armedDragSurface)
+        {
+            return;
+        }
+        if (armedDragSurfaceWasDraggable)
+        {
+            armedDragSurface.setAttribute("draggable", "true");
+        }
+        else
+        {
+            armedDragSurface.removeAttribute("draggable");
+        }
+        armedVideo = null;
+        armedDragSurface = null;
+        armedDragSurfaceWasDraggable = false;
+    }
+
+    /**
+     * 在按下视频或其覆盖层时临时启用原生拖拽，避免长期修改页面元素属性
+     *
+     * @param {PointerEvent} event 指针事件
+     * @returns {void}
+     */
+    function armVideoDrag(event)
+    {
+        if (!settings.enabledDragDownload || event.button !== 0 || !(event.target instanceof Element))
+        {
+            return;
+        }
+        const target = event.target;
+        const directVideo = target.closest("video") ||
+            event.composedPath().find((node) => node instanceof HTMLVideoElement) ||
+            null;
+        const video = directVideo ||
+            document.elementsFromPoint(event.clientX, event.clientY).find((element) => element instanceof HTMLVideoElement) ||
+            null;
+        if (!video)
+        {
+            return;
+        }
+        if (!directVideo && target.closest("a[href], button, input, select, textarea, [role='button'], [contenteditable='true'], [contenteditable='']"))
+        {
+            return;
+        }
+        if (video.controls)
+        {
+            const rect = video.getBoundingClientRect();
+            const controlsHeight = Math.min(56, rect.height * 0.3);
+            if (rect.height > 0 && event.clientY >= rect.bottom - controlsHeight)
+            {
+                return;
+            }
+        }
+        const dragSurface = directVideo || (target instanceof HTMLElement ? target : null);
+        if (!dragSurface)
+        {
+            return;
+        }
+        releaseArmedVideo();
+        armedVideo = video;
+        armedDragSurface = dragSurface;
+        armedDragSurfaceWasDraggable = dragSurface.draggable;
+        dragSurface.setAttribute("draggable", "true");
+    }
+
+    /**
+     * 读取视频元素当前可用的媒体地址
+     *
+     * @param {HTMLVideoElement} video 视频元素
+     * @returns {object|null} 拖拽资源
+     */
+    function getVideoDragResource(video)
+    {
+        if (!video)
+        {
+            return null;
+        }
+        const candidates = [];
+        const add = (url, mime = "") =>
+        {
+            if (url && !candidates.some((entry) => entry.url === url))
+            {
+                candidates.push({ url, mime });
+            }
+        };
+        const sources = Array.from(video.querySelectorAll("source"));
+        const currentMime = sources.find((source) => source.src === video.currentSrc)?.type || video.getAttribute("type") || "";
+        add(video.currentSrc, currentMime);
+        add(video.getAttribute("src") ? video.src : "", video.getAttribute("type") || "");
+        sources.forEach((source) => add(source.src || source.getAttribute("src") || "", source.type || ""));
+        const selected = candidates.find((entry) => /^https?:/i.test(entry.url)) ||
+            candidates.find((entry) => /^(blob:|data:)/i.test(entry.url)) ||
+            candidates[0];
+        if (!selected)
+        {
+            return null;
+        }
+        const ext = extensionFromUrl(selected.url, selected.mime) ||
+            (selected.url.startsWith("blob:") ? "" : "mp4");
+        return {
+            url: selected.url,
+            category: "videos",
+            ext,
+            mime: selected.mime
+        };
+    }
+
     function readDraggedResource(dataTransfer)
     {
         if (!dataTransfer)
@@ -772,10 +884,15 @@
         {
             // 继续读取浏览器标准拖拽数据
         }
-        const uri = (dataTransfer.getData("text/uri-list") || dataTransfer.getData("text/plain") || "").split(/\r?\n/).find((line) => /^(https?:|data:image\/)/i.test(line.trim()));
+        const uri = (dataTransfer.getData("text/uri-list") || dataTransfer.getData("text/plain") || "")
+            .split(/\r?\n/)
+            .find((line) => /^(https?:|blob:|data:)/i.test(line.trim()));
         if (uri)
         {
-            return { url: uri.trim() };
+            const normalized = uri.trim();
+            return draggedResource?.url === normalized
+                ? { ...draggedResource, url: normalized }
+                : { url: normalized };
         }
         return draggedResource;
     }
@@ -786,11 +903,16 @@
         event.stopPropagation();
         const resource = readDraggedResource(event.dataTransfer);
         hideDropPanel();
-        if (!resource?.url || !/^(https?:|data:image\/|blob:)/i.test(resource.url))
+        if (!resource?.url || !/^(https?:|data:|blob:)/i.test(resource.url))
         {
             return;
         }
         let url = resource.url;
+        let ext = String(resource.ext || "").replace(/^\./, "").toLowerCase();
+        let mime = String(resource.mime || "");
+        const category = ["images", "videos", "audios", "files"].includes(resource.category)
+            ? resource.category
+            : "";
         if (url.startsWith("blob:"))
         {
             const resolved = await resolveBlob(url);
@@ -800,12 +922,25 @@
                 return;
             }
             url = resolved.dataUrl;
+            ext = resolved.ext || ext;
+            mime = resolved.mime || mime;
+        }
+        if (category === "videos" && !ext)
+        {
+            ext = "mp4";
+        }
+        if (category === "videos" && ext === "mp4" && !mime)
+        {
+            mime = "video/mp4";
         }
         try
         {
             const response = await chrome.runtime.sendMessage({
                 type: "DOWNLOAD_DIRECT",
                 url,
+                category,
+                ext,
+                mime,
                 template: settings.enableRename ? DEFAULT_TEMPLATE : ""
             });
             showContentToast(response?.ok ? "已添加到下载" : response?.error || "下载失败", response?.ok);
@@ -846,9 +981,14 @@
             return;
         }
         const target = event.target instanceof Element ? event.target : null;
+        const video = target?.closest("video") || (armedVideo?.isConnected ? armedVideo : null);
         const image = target?.closest("img");
         let resource = null;
-        if (image)
+        if (video)
+        {
+            resource = getVideoDragResource(video);
+        }
+        else if (image)
         {
             const url = image.currentSrc || image.src;
             resource = url ? { url, category: "images", ext: extensionFromUrl(url, "image/png") } : null;
@@ -877,8 +1017,16 @@
         hidePanelTimer = setTimeout(hideDropPanel, 30000);
     }, true);
 
+    document.addEventListener("pointerdown", armVideoDrag, true);
+    document.addEventListener("pointerup", () =>
+    {
+        setTimeout(releaseArmedVideo, 0);
+    }, true);
+    document.addEventListener("pointercancel", releaseArmedVideo, true);
+
     document.addEventListener("dragend", () =>
     {
+        releaseArmedVideo();
         hidePanelTimer = setTimeout(hideDropPanel, 120);
     }, true);
 

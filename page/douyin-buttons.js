@@ -13,6 +13,7 @@
     }
 
     const PLATFORM = "douyin";
+    const MAX_AWEME_REGISTRY_SIZE = 160;
     const registry = new Map();
     const modifiedPositions = new Map();
     const overlayOwners = new Map();
@@ -82,19 +83,39 @@
         return (hasVideo && hasContext) || (hasImages && hasContext);
     }
 
-    function registerAweme(raw)
+    function rememberAweme(info)
     {
-        const info = looksLikeAweme(raw) ? unwrapAweme(raw) : null;
         const id = awemeId(info);
         if (!info || !id)
         {
-            return;
+            return null;
         }
-        registry.set(id, info);
-        if (registry.size > 600)
+        const media = extractAwemeMedia(info);
+        if (!media.length)
+        {
+            return null;
+        }
+        if (registry.has(id))
+        {
+            registry.delete(id);
+        }
+        const entry =
+        {
+            id,
+            media
+        };
+        registry.set(id, entry);
+        while (registry.size > MAX_AWEME_REGISTRY_SIZE)
         {
             registry.delete(registry.keys().next().value);
         }
+        return entry;
+    }
+
+    function registerAweme(raw)
+    {
+        const info = looksLikeAweme(raw) ? unwrapAweme(raw) : null;
+        rememberAweme(info);
     }
 
     function ingestJson(data)
@@ -148,7 +169,8 @@
             });
             if (found)
             {
-                return registry.get(awemeId(found)) || found;
+                const id = awemeId(found);
+                return registry.get(id) || rememberAweme(found);
             }
         }
         return null;
@@ -468,10 +490,9 @@
             }
         };
         const sourceKeys = new Set(cleanSources.map(comparable));
-        for (const info of registry.values())
+        for (const entry of registry.values())
         {
-            const media = extractAwemeMedia(info);
-            for (const item of media)
+            for (const item of entry.media)
             {
                 if (item.urls.some((url) =>
                 {
@@ -480,7 +501,7 @@
                         cleanSources.some((source) => source === url || source.startsWith(url) || url.startsWith(source));
                 }))
                 {
-                    return info;
+                    return entry;
                 }
             }
         }
@@ -777,10 +798,10 @@
 
     function extractForContainer(container)
     {
-        const info = findAweme(container) || registryMatchesElement(container);
+        const entry = findAweme(container) || registryMatchesElement(container);
         return {
-            info,
-            media: info ? extractAwemeMedia(info) : extractDomMedia(container)
+            entry,
+            media: entry?.media?.length ? entry.media : extractDomMedia(container)
         };
     }
 
@@ -795,7 +816,7 @@
         {
             return;
         }
-        const identity = first.info ? awemeId(first.info) : hashText((first.media[0].urls[0] || location.pathname) + options.type);
+        const identity = first.entry?.id || hashText((first.media[0].urls[0] || location.pathname) + options.type);
         const id = `dy-${options.type}-${identity}`;
         const largeOverlay = isLargeOverlayContainer(container);
         const actionRail = options.preferActionRail || largeOverlay ? findActionRailNear(container) : null;
@@ -832,6 +853,14 @@
 
         const existing = Array.from(document.querySelectorAll('[data-aix-clone-platform="douyin"]'))
             .find((element) => element.dataset.aixCloneEmbed === id);
+        for (const [ownedId, owner] of Array.from(overlayOwners.entries()))
+        {
+            if (owner === container && ownedId !== id)
+            {
+                core.api.removeButton(ownedId);
+                overlayOwners.delete(ownedId);
+            }
+        }
         if (existing && (existing.parentElement !== mountContainer || existing.dataset.aixClonePlacement !== placement))
         {
             core.api.removeButton(id);
@@ -1005,13 +1034,29 @@
 
     function pruneDetachedOverlayButtons()
     {
+        core.api.pruneDetachedButtons();
+        for (const [element] of Array.from(modifiedPositions.entries()))
+        {
+            if (!element.isConnected)
+            {
+                modifiedPositions.delete(element);
+            }
+        }
+        const liveButtonIds = new Set(core.api.getButtonIds());
+        for (const [id, owner] of Array.from(overlayOwners.entries()))
+        {
+            if (!owner?.isConnected || !liveButtonIds.has(id))
+            {
+                overlayOwners.delete(id);
+            }
+        }
         if (!overlayLayer)
         {
             return;
         }
         for (const [id, owner] of Array.from(overlayOwners.entries()))
         {
-            if (!owner?.isConnected || !isVisibleElement(owner))
+            if (!isVisibleElement(owner))
             {
                 core.api.removeButton(id);
                 overlayOwners.delete(id);
@@ -1033,6 +1078,7 @@
         scanning = true;
         try
         {
+            const seenButtonIds = new Set();
             if (lastPageUrl !== location.href)
             {
                 lastPageUrl = location.href;
@@ -1045,15 +1091,19 @@
             authorWorksMode = isAuthorWorksPanelActive() && isVideoSwitcherVisible();
             document.querySelectorAll(".video-detail-container").forEach((container) =>
             {
-                mountOnContainer(container, {
+                const id = mountOnContainer(container, {
                     type: "detail",
                     preferActionRail: true,
                     style: getDetailFallbackStyle
                 });
+                if (id)
+                {
+                    seenButtonIds.add(id);
+                }
             });
             document.querySelectorAll(".vs-detail-contaier-wrap .leftContainer .YjczwbRZ").forEach((container) =>
             {
-                mountOnContainer(container, {
+                const id = mountOnContainer(container, {
                     type: "vs-detail",
                     style:
                     {
@@ -1065,6 +1115,10 @@
                         zIndex: "100"
                     }
                 });
+                if (id)
+                {
+                    seenButtonIds.add(id);
+                }
             });
             const slideModeContainers = Array.from(document.querySelectorAll("#slideMode"));
             const swiperContainers = slideModeContainers.length
@@ -1104,6 +1158,7 @@
                 if (id)
                 {
                     activeSlideIds.add(id);
+                    seenButtonIds.add(id);
                 }
             });
             document.querySelectorAll('[data-aix-clone-platform="douyin"][data-aix-clone-type="slide"]')
@@ -1136,7 +1191,7 @@
             ].join(",");
             document.querySelectorAll(cardSelectors).forEach((container) =>
             {
-                mountOnContainer(container, {
+                const id = mountOnContainer(container, {
                     type: "card",
                     hover: true,
                     overflowVisible: true,
@@ -1150,6 +1205,10 @@
                         zIndex: "100"
                     }
                 });
+                if (id)
+                {
+                    seenButtonIds.add(id);
+                }
             });
             document.querySelectorAll("video").forEach((video) =>
             {
@@ -1160,7 +1219,7 @@
                 {
                     return;
                 }
-                mountOnContainer(container, {
+                const id = mountOnContainer(container, {
                     type: "video",
                     hover: true,
                     overflowVisible: true,
@@ -1174,7 +1233,24 @@
                         zIndex: "100"
                     }
                 });
+                if (id)
+                {
+                    seenButtonIds.add(id);
+                }
             });
+            for (const [id, owner] of Array.from(overlayOwners.entries()))
+            {
+                if (seenButtonIds.has(id))
+                {
+                    continue;
+                }
+                core.api.removeButton(id);
+                overlayOwners.delete(id);
+                if (!owner?.isConnected)
+                {
+                    modifiedPositions.delete(owner);
+                }
+            }
         }
         finally
         {

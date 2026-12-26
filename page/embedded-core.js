@@ -1420,8 +1420,27 @@
         {
             closePanel();
         }
+        control.cleanup?.();
         control.host.remove();
         state.buttons.delete(normalizedId);
+    }
+
+    function pruneDetachedButtons()
+    {
+        for (const [id, control] of Array.from(state.buttons.entries()))
+        {
+            if (control.host?.isConnected)
+            {
+                continue;
+            }
+            if (state.activeHost === control.host)
+            {
+                closePanel();
+            }
+            control.cleanup?.();
+            control.host?.remove();
+            state.buttons.delete(id);
+        }
     }
 
     function clearButtons()
@@ -1429,6 +1448,7 @@
         closePanel();
         for (const control of state.buttons.values())
         {
+            control.cleanup?.();
             control.host.remove();
         }
         state.buttons.clear();
@@ -1442,6 +1462,7 @@
             return null;
         }
         const id = String(options.id).replace(/[^a-zA-Z0-9_-]/g, "_");
+        pruneDetachedButtons();
         const existing = state.buttons.get(id);
         if (existing?.host.isConnected)
         {
@@ -1490,7 +1511,10 @@
             items: options.items || [],
             getItems: typeof options.getItems === "function" ? options.getItems : () => options.items || [],
             getCurrentImageIndex: typeof options.getCurrentImageIndex === "function" ? options.getCurrentImageIndex : null,
-            type: options.type || "default"
+            type: options.type || "default",
+            cleanup: () =>
+            {
+            }
         };
 
         for (const eventName of ["pointerdown", "mousedown", "mouseup", "click", "keydown"])
@@ -1517,14 +1541,24 @@
         if (options.hover)
         {
             host.style.display = "none";
-            options.container.addEventListener("mouseenter", () => host.style.display = "block");
-            options.container.addEventListener("mouseleave", () =>
+            const showOnHover = () =>
+            {
+                host.style.display = "block";
+            };
+            const hideOnLeave = () =>
             {
                 if (state.activeHost !== host)
                 {
                     host.style.display = "none";
                 }
-            });
+            };
+            options.container.addEventListener("mouseenter", showOnHover);
+            options.container.addEventListener("mouseleave", hideOnLeave);
+            control.cleanup = () =>
+            {
+                options.container.removeEventListener("mouseenter", showOnHover);
+                options.container.removeEventListener("mouseleave", hideOnLeave);
+            };
         }
         return host;
     }
@@ -1854,8 +1888,10 @@
     {
         mountButton,
         removeButton,
+        pruneDetachedButtons,
         clearButtons,
         getButtonIds: () => Array.from(state.buttons.keys()),
+        getButtonCount: () => state.buttons.size,
         showToast,
         closePanel,
         findReactEntries,
